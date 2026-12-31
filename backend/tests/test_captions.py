@@ -1,0 +1,124 @@
+from pathlib import Path
+
+from app.models import CaptionOverride, ClipModel, TimeSegment, WordToken
+from app.services.captions import (
+    compute_effective_segments,
+    escape_ffmpeg_filter_path,
+    format_ass_time,
+    generate_ass_subtitles,
+    hex_to_ass_color,
+)
+
+
+def _sample_clip(**kwargs) -> ClipModel:
+    defaults = dict(
+        id="clip1",
+        project_id="proj1",
+        layer_index=0,
+        title="Test Clip",
+        hook_text="Wait for this moment",
+        start_time=10.0,
+        end_time=20.0,
+        segments=[TimeSegment(start=10.0, end=20.0)],
+        caption_template_id="hormozi_pop",
+    )
+    defaults.update(kwargs)
+    return ClipModel(**defaults)
+
+
+def test_hex_to_ass_color():
+    assert hex_to_ass_color("#FFE600", 0) == "&H0000E6FF"
+    assert hex_to_ass_color("#FFFFFF", 128) == "&H80FFFFFF"
+
+
+def test_format_ass_time():
+    assert format_ass_time(0) == "0:00:00.00"
+    assert format_ass_time(65.43) == "0:01:05.43"
+    assert format_ass_time(3661.999) == "1:01:02.00"
+
+
+def test_escape_ffmpeg_filter_path():
+    p = Path("C:/Users/Asus/storage/subtitles/clip1.ass")
+    escaped = escape_ffmpeg_filter_path(p)
+    assert r"\:" in escaped or ":" not in escaped.replace(r"\:", "")
+    assert "\\" not in escaped.replace(r"\:", "").replace(r"\'", "").replace(r"\[", "").replace(r"\]", "")
+
+
+def test_auto_trim_pauses_splits_segments():
+    clip = _sample_clip(auto_trim_pauses=True, pause_threshold=0.7)
+    words = [
+        WordToken(id=0, start=10.2, end=10.6, text="Hello"),
+        WordToken(id=1, start=10.7, end=11.0, text="world"),
+        # 2.5s silence gap
+        WordToken(id=2, start=13.5, end=14.0, text="Back"),
+        WordToken(id=3, start=14.1, end=14.6, text="again"),
+    ]
+    segs = compute_effective_segments(clip, words)
+    assert len(segs) == 2
+    assert segs[0].end < segs[1].start
+
+
+def test_generate_ass_with_word_overrides(tmp_path: Path):
+    clip = _sample_clip(
+        caption_overrides=CaptionOverride(
+            word_texts={"1": "FIXED"},
+            hidden_word_ids=[2],
+        )
+    )
+    words = [
+        WordToken(id=0, start=10.1, end=10.5, text="This"),
+        WordToken(id=1, start=10.6, end=11.0, text="wrong"),
+        WordToken(id=2, start=11.1, end=11.4, text="uhh"),
+        WordToken(id=3, start=11.5, end=12.0, text="works"),
+    ]
+    out = tmp_path / "test.ass"
+    generate_ass_subtitles(clip, words, out)
+    content = out.read_text(encoding="utf-8")
+    assert "Wait for this moment" in content
+    assert "FIXED" in content
+    assert "WRONG" not in content
+    assert "UHH" not in content
+    assert "WORKS" in content
+
+
+def test_ass_caption_events_never_overlap_and_avoid_width_pop(tmp_path: Path):
+    import re
+
+    def to_cs(ts: str) -> int:
+        h, m, s = ts.split(":")
+        sec, cs = s.split(".")
+        return (int(h) * 3600 + int(m) * 60 + int(sec)) * 100 + int(cs)
+
+    clip = _sample_clip(caption_template_id="hormozi_pop")
+    # Overlapping Whisper word timestamps across two groups
+    words = [
+        WordToken(id=0, start=10.00, end=10.60, text="Everything"),
+        WordToken(id=1, start=10.50, end=11.10, text="changes"),
+        WordToken(id=2, start=11.00, end=11.60, text="immediately"),
+        # Tight transition to next group (previous word end overlaps next word start)
+        WordToken(id=3, start=11.55, end=12.00, text="when"),
+        WordToken(id=4, start=11.98, end=12.40, text="you"),
+        WordToken(id=5, start=12.35, end=12.80, text="ship"),
+    ]
+    out = tmp_path / "no_overlap.ass"
+    generate_ass_subtitles(clip, words, out)
+    content = out.read_text(encoding="utf-8")
+
+    # No auto-wrap flicker and no horizontal scale pop on multi-word templates
+    assert "WrapStyle: 2" in content
+    assert r"\fscx" not in content
+
+    caption_lines = [ln for ln in content.splitlines() if ln.startswith("Dialogue: 1,")]
+    assert len(caption_lines) == 6
+    spans = []
+    for ln in caption_lines:
+        m = re.match(r"Dialogue: 1,(\d+:\d+:\d+\.\d+),(\d+:\d+:\d+\.\d+),", ln)
+        assert m
+        spans.append((to_cs(m.group(1)), to_cs(m.group(2))))
+
+    for i in range(len(spans)):
+        s, e = spans[i]
+        assert e > s
+        if i + 1 < len(spans):
+            next_s, _ = spans[i + 1]
+            assert e <= next_s, f"Overlap detected between event {i} ({spans[i]}) and {i+1} ({spans[i+1]})"

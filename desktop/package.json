@@ -1,0 +1,33 @@
+{
+  "name": "content-clipper-desktop",
+  "version": "1.0.0",
+  "description": "Content Clipper — Local-first AI Shorts Studio (Desktop App)",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "build:ui": "npm --prefix ../frontend run build",
+    "dist:win": "npm run build:ui && electron-builder --win --dir"
+  },
+  "build": {
+    "appId": "com.contentclipper.studio",
+    "productName": "Content Clipper",
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../frontend/dist",
+        "to": "frontend/dist"
+      }
+    ],
+    "win": {
+      "target": "dir"
+    }
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.0"
+  }
+}
