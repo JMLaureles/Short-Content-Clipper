@@ -11,6 +11,8 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { getCaptionTemplate } from "../constants/captionTemplates";
+import { retainActivePlacementOverrides } from "../utils/placementOverrides";
+import { selectionForPointerDown } from "../utils/selection";
 import { formatTime } from "../constants/defaults";
 import type { AssetPlacementModel, ClipModel, WordToken } from "../types";
 
@@ -140,15 +142,21 @@ export function VideoPreview916({
   const [hookTransformOverride, setHookTransformOverride] = useState<Partial<Pick<ClipModel,
     "hook_canvas_x" | "hook_canvas_y" | "hook_canvas_width" | "hook_canvas_height">> | null>(null);
   const draggingTransformRef = useRef(false);
-  const pendingPlacementTransformRef = useRef(new Set<string>());
-  const pendingHookTransformRef = useRef(false);
+  const placementTransformVersionRef = useRef<Record<string, number>>({});
+  const placementTransformSaveStateRef = useRef<Record<string, "pending" | "failed">>({});
+  const hookTransformVersionRef = useRef<Record<string, number>>({});
+  const hookTransformSaveStateRef = useRef<Record<string, "pending" | "failed">>({});
+  const hookTransformClipIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    const activeIds = new Set(assetPlacements.map((placement) => placement.id));
+    const activeIds = assetPlacements.map((placement) => placement.id);
     setPlacementTransformOverrides((current) => {
-      const next = { ...current };
-      Object.keys(next).forEach((id) => {
-        if (!activeIds.has(id) || !pendingPlacementTransformRef.current.has(id)) delete next[id];
+      const next = retainActivePlacementOverrides(current, activeIds);
+      Object.keys(current).forEach((id) => {
+        if (!Object.hasOwn(next, id)) {
+          delete placementTransformSaveStateRef.current[id];
+          delete placementTransformVersionRef.current[id];
+        }
       });
       return next;
     });
@@ -156,10 +164,17 @@ export function VideoPreview916({
 
   useEffect(() => {
     if (!clip) {
+      hookTransformClipIdRef.current = null;
       setHookTransformOverride(null);
       return;
     }
-    if (!pendingHookTransformRef.current) setHookTransformOverride(null);
+    if (hookTransformClipIdRef.current !== clip.id) {
+      hookTransformClipIdRef.current = clip.id;
+      setHookTransformOverride(null);
+      return;
+    }
+    const status = hookTransformSaveStateRef.current[clip.id];
+    if (status !== "pending") setHookTransformOverride(null);
   }, [clip?.id, clip?.hook_canvas_x, clip?.hook_canvas_y, clip?.hook_canvas_width, clip?.hook_canvas_height]);
 
   useEffect(() => {
@@ -393,9 +408,9 @@ export function VideoPreview916({
     event.stopPropagation();
     draggingTransformRef.current = true;
     const id = `placement:${placement.id}`;
-    onSelectionChange?.(
-      event.shiftKey ? new Set([...(selectedIds ?? []), id]) : new Set([id])
-    );
+    const currentSelection = selectedIds ?? new Set<string>();
+    const nextSelection = selectionForPointerDown(currentSelection, id, event.shiftKey);
+    if (nextSelection !== currentSelection) onSelectionChange?.(new Set(nextSelection));
     const canvas = outputCanvasRef.current?.getBoundingClientRect();
     if (!canvas) return;
     const originX = event.clientX;
@@ -437,9 +452,12 @@ export function VideoPreview916({
       window.removeEventListener("pointercancel", end);
       draggingTransformRef.current = false;
       if (Object.keys(finalPatch).length > 0) {
-        pendingPlacementTransformRef.current.add(placement.id);
+        const version = (placementTransformVersionRef.current[placement.id] ?? 0) + 1;
+        placementTransformVersionRef.current[placement.id] = version;
+        placementTransformSaveStateRef.current[placement.id] = "pending";
         Promise.resolve(onUpdatePlacement(placement.id, finalPatch)).then(() => {
-          pendingPlacementTransformRef.current.delete(placement.id);
+          if (placementTransformVersionRef.current[placement.id] !== version) return;
+          delete placementTransformSaveStateRef.current[placement.id];
           setPlacementTransformOverrides((current) => {
             if (!current[placement.id]) return current;
             const next = { ...current };
@@ -447,7 +465,9 @@ export function VideoPreview916({
             return next;
           });
         }).catch(() => {
-          pendingPlacementTransformRef.current.delete(placement.id);
+          if (placementTransformVersionRef.current[placement.id] === version) {
+            placementTransformSaveStateRef.current[placement.id] = "failed";
+          }
         });
       }
     };
@@ -461,16 +481,23 @@ export function VideoPreview916({
     event.preventDefault();
     event.stopPropagation();
     draggingTransformRef.current = true;
-    onSelectionChange?.(new Set([`hook:${clip.id}`]));
+    const selectionId = `hook:${clip.id}`;
+    const currentSelection = selectedIds ?? new Set<string>();
+    const nextSelection = selectionForPointerDown(
+      currentSelection,
+      selectionId,
+      event.shiftKey
+    );
+    if (nextSelection !== currentSelection) onSelectionChange?.(new Set(nextSelection));
     const canvas = outputCanvasRef.current?.getBoundingClientRect();
     if (!canvas) return;
     const originX = event.clientX;
     const originY = event.clientY;
     const origin = {
-      x: clip.hook_canvas_x ?? 0.1,
-      y: clip.hook_canvas_y ?? 0.12,
-      w: clip.hook_canvas_width ?? 0.8,
-      h: clip.hook_canvas_height ?? 0.12,
+      x: hookTransformOverride?.hook_canvas_x ?? clip.hook_canvas_x ?? 0.1,
+      y: hookTransformOverride?.hook_canvas_y ?? clip.hook_canvas_y ?? 0.12,
+      w: hookTransformOverride?.hook_canvas_width ?? clip.hook_canvas_width ?? 0.8,
+      h: hookTransformOverride?.hook_canvas_height ?? clip.hook_canvas_height ?? 0.12,
     };
     let finalPatch: Partial<Pick<ClipModel,
       "hook_canvas_x" | "hook_canvas_y" | "hook_canvas_width" | "hook_canvas_height">> = {};
@@ -498,12 +525,18 @@ export function VideoPreview916({
       window.removeEventListener("pointercancel", end);
       draggingTransformRef.current = false;
       if (Object.keys(finalPatch).length > 0) {
-        pendingHookTransformRef.current = true;
+        const clipId = clip.id;
+        const version = (hookTransformVersionRef.current[clipId] ?? 0) + 1;
+        hookTransformVersionRef.current[clipId] = version;
+        hookTransformSaveStateRef.current[clipId] = "pending";
         Promise.resolve(onUpdateClip(finalPatch)).then(() => {
-          pendingHookTransformRef.current = false;
-          setHookTransformOverride(null);
+          if (hookTransformVersionRef.current[clipId] !== version) return;
+          delete hookTransformSaveStateRef.current[clipId];
+          if (clip?.id === clipId) setHookTransformOverride(null);
         }).catch(() => {
-          pendingHookTransformRef.current = false;
+          if (hookTransformVersionRef.current[clipId] === version) {
+            hookTransformSaveStateRef.current[clipId] = "failed";
+          }
         });
       }
     };

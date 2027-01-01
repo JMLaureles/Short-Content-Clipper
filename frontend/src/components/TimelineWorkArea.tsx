@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Eye, EyeOff, GripHorizontal, Layers, ZoomIn, ZoomOut } from "lucide-react";
 import { LAYER_COLORS, formatTime } from "../constants/defaults";
+import { selectionAfterClick, selectionForPointerDown } from "../utils/selection";
 import type { AssetPlacementModel, CaptionCue, ClipModel } from "../types";
 
 interface Props {
@@ -153,10 +154,7 @@ export function TimelineWorkArea({
   };
 
   const toggleSelection = (id: string, addToSelection: boolean) => {
-    const next = addToSelection ? new Set(selectedIds) : new Set<string>();
-    if (addToSelection && next.has(id)) next.delete(id);
-    else next.add(id);
-    onSelectionChange(next);
+    onSelectionChange(selectionAfterClick(selectedIds, id, addToSelection));
   };
 
   const startMarquee = (e: React.PointerEvent) => {
@@ -809,8 +807,13 @@ export function TimelineWorkArea({
                         event.preventDefault();
                         event.stopPropagation();
                         const selectionId = `hook:${clip.id}`;
-                        if (!selectedIds.has(selectionId)) {
-                          toggleSelection(selectionId, event.shiftKey);
+                        const nextSelection = selectionForPointerDown(
+                          selectedIds,
+                          selectionId,
+                          event.shiftKey
+                        );
+                        if (nextSelection !== selectedIds) {
+                          onSelectionChange(new Set(nextSelection));
                         }
                         const origX = event.clientX;
                         const origStart = start;

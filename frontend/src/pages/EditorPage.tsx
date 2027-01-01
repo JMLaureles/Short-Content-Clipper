@@ -13,6 +13,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { api, subscribeJobEvents } from "../api";
+import { serializeByKey } from "../utils/serializeByKey";
 import { CaptionsTab } from "../components/CaptionsTab";
 import { AssetLibrary } from "../components/AssetLibrary";
 import { AIProposalReview } from "../components/AIProposalReview";
@@ -135,7 +136,9 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
   const clipDragBeforeRef = useRef<Record<string, EditorSnapshot>>({});
   const captionEditBeforeRef = useRef<EditorSnapshot | null>(null);
   const placementSaveSequenceRef = useRef<Record<string, number>>({});
-  const hookSaveSequenceRef = useRef(0);
+  const placementSaveQueuesRef = useRef<Map<string, Promise<unknown>>>(new Map());
+  const clipSaveSequenceRef = useRef<Record<string, number>>({});
+  const clipSaveQueuesRef = useRef<Map<string, Promise<unknown>>>(new Map());
   const historyRef = useRef<{ past: EditorHistoryEntry[]; future: EditorHistoryEntry[] }>({
     past: [],
     future: [],
@@ -243,7 +246,11 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
             caption_template_id: clip.caption_template_id,
           });
         }
-        await api.updateClip(clip.id, clipUpdatePayload(clip));
+        await serializeByKey(
+          clipSaveQueuesRef.current,
+          clip.id,
+          () => api.updateClip(clip.id, clipUpdatePayload(clip))
+        );
       }
 
       const restored = await api.getProject(projectId);
@@ -337,7 +344,11 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
     setSavingLabel("Saving...");
     patchTimersRef.current[clipId] = setTimeout(async () => {
       try {
-        const updated = await api.updateClip(clipId, patch);
+        const updated = await serializeByKey(
+          clipSaveQueuesRef.current,
+          clipId,
+          () => api.updateClip(clipId, patch)
+        );
         setData((prev) => {
           if (!prev) return prev;
           return {
@@ -713,10 +724,12 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
     const sequence = (placementSaveSequenceRef.current[placementId] ?? 0) + 1;
     placementSaveSequenceRef.current[placementId] = sequence;
     try {
-      const updated = await api.updateAssetPlacement(projectId, placementId, patch);
-      if (sequence !== placementSaveSequenceRef.current[placementId]) {
-        throw new Error("A newer placement transform save superseded this save.");
-      }
+      const updated = await serializeByKey(
+        placementSaveQueuesRef.current,
+        placementId,
+        () => api.updateAssetPlacement(projectId, placementId, patch)
+      );
+      if (sequence !== placementSaveSequenceRef.current[placementId]) return;
       setData((prev) =>
         prev
           ? {
@@ -729,8 +742,9 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
       );
       setAssetMessage(null);
     } catch (e) {
-      if (e instanceof Error && e.message.includes("superseded")) throw e;
+      if (sequence !== placementSaveSequenceRef.current[placementId]) throw e;
       setAssetMessage(e instanceof Error ? e.message : "Could not update the placement.");
+      setSavingLabel(e instanceof Error ? e.message : "Could not update the placement.");
       throw e;
     }
   };
@@ -753,18 +767,22 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
 
   const handleCanvasHookUpdate = async (patch: Partial<ClipModel>) => {
     if (!activeClip) return;
-    const sequence = ++hookSaveSequenceRef.current;
+    const clipId = activeClip.id;
+    const sequence = (clipSaveSequenceRef.current[clipId] ?? 0) + 1;
+    clipSaveSequenceRef.current[clipId] = sequence;
     try {
       setSavingLabel("Saving hook transform...");
-      const updated = await api.updateClip(activeClip.id, patch);
-      if (sequence !== hookSaveSequenceRef.current) {
-        throw new Error("A newer hook transform save superseded this save.");
-      }
+      const updated = await serializeByKey(
+        clipSaveQueuesRef.current,
+        clipId,
+        () => api.updateClip(clipId, patch)
+      );
+      if (sequence !== clipSaveSequenceRef.current[clipId]) return;
       setData((prev) =>
         prev
           ? {
               ...prev,
-              clips: prev.clips.map((clip) => (clip.id === activeClip.id ? updated : clip)),
+              clips: prev.clips.map((clip) => (clip.id === clipId ? updated : clip)),
             }
           : prev
       );
@@ -774,7 +792,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
         1500
       );
     } catch (e) {
-      if (e instanceof Error && e.message.includes("superseded")) throw e;
+      if (sequence !== clipSaveSequenceRef.current[clipId]) throw e;
       setSavingLabel(e instanceof Error ? e.message : "Could not save hook transform.");
       throw e;
     }
