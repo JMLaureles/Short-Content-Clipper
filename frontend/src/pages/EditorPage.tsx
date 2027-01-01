@@ -30,6 +30,16 @@ import { StyleTab } from "../components/StyleTab";
 import { TimelineWorkArea } from "../components/TimelineWorkArea";
 import { VideoPreview916 } from "../components/VideoPreview916";
 import { insertionTime, partitionEditorSelection } from "../utils/editorCommands";
+import { pasteCaptionGroup } from "../utils/captionPaste";
+import { addAssetPlacement, removeAssetPlacement } from "../utils/editorData";
+import {
+  beginEditorHistoryEdit,
+  cancelEditorHistoryEdit,
+  commitEditorHistoryMove,
+  completeEditorHistoryEdit,
+  createEditorHistory,
+  hasPendingEditorHistoryEdits,
+} from "../utils/editorHistory";
 import type {
   CaptionCue,
   AssetPlacementModel,
@@ -40,23 +50,13 @@ import type {
   ProjectDetailResponse,
   WordToken,
 } from "../types";
+import type { EditorHistory, EditorSnapshot } from "../utils/editorHistory";
 
 interface Props {
   projectId: string;
   onBack: () => void;
   onOpenSettings: () => void;
   onStartReanalyze: (projectTitle: string, jobId: string) => void;
-}
-
-interface EditorSnapshot {
-  clips: ClipModel[];
-  caption_cues: CaptionCue[];
-  asset_placements: AssetPlacementModel[];
-}
-
-interface EditorHistoryEntry {
-  before: EditorSnapshot;
-  after: EditorSnapshot;
 }
 
 interface EditorClipboard {
@@ -158,16 +158,17 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
   const exportUnsubRef = useRef<(() => void) | null>(null);
   const dataRef = useRef<ProjectDetailResponse | null>(null);
   const patchBeforeRef = useRef<Record<string, EditorSnapshot>>({});
+  const patchHistorySequenceRef = useRef<Record<string, number>>({});
+  const patchRevisionRef = useRef<Record<string, number>>({});
+  const pendingClipPatchRef = useRef<Record<string, Partial<ClipModel>>>({});
   const clipDragBeforeRef = useRef<Record<string, EditorSnapshot>>({});
   const captionEditBeforeRef = useRef<EditorSnapshot | null>(null);
+  const captionEditSequenceRef = useRef<number | null>(null);
   const placementSaveSequenceRef = useRef<Record<string, number>>({});
   const placementSaveQueuesRef = useRef<Map<string, Promise<unknown>>>(new Map());
   const clipSaveSequenceRef = useRef<Record<string, number>>({});
   const clipSaveQueuesRef = useRef<Map<string, Promise<unknown>>>(new Map());
-  const historyRef = useRef<{ past: EditorHistoryEntry[]; future: EditorHistoryEntry[] }>({
-    past: [],
-    future: [],
-  });
+  const historyRef = useRef<EditorHistory>(createEditorHistory());
   const clipboardRef = useRef<EditorClipboard | null>(null);
   const commandBusyRef = useRef(false);
 
@@ -175,12 +176,26 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
     dataRef.current = data;
   }, [data]);
 
-  const recordEdit = useCallback((before: EditorSnapshot, after: EditorSnapshot) => {
-    if (JSON.stringify(before) === JSON.stringify(after)) return;
-    const history = historyRef.current;
-    history.past.push({ before, after });
-    if (history.past.length > 50) history.past.shift();
-    history.future = [];
+  const beginEdit = useCallback(() => {
+    const sequence = beginEditorHistoryEdit(historyRef.current);
+    setHistoryVersion((version) => version + 1);
+    return sequence;
+  }, []);
+  const recordEdit = useCallback((
+    sequence: number,
+    before: EditorSnapshot,
+    after: EditorSnapshot
+  ) => {
+    completeEditorHistoryEdit(
+      historyRef.current,
+      sequence,
+      before,
+      after
+    );
+    setHistoryVersion((version) => version + 1);
+  }, []);
+  const cancelEdit = useCallback((sequence: number) => {
+    cancelEditorHistoryEdit(historyRef.current, sequence);
     setHistoryVersion((version) => version + 1);
   }, []);
 
@@ -189,7 +204,10 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
     setError(null);
     try {
       const detail = await api.getProject(projectId);
+      dataRef.current = detail;
       setData(detail);
+      historyRef.current = createEditorHistory(snapshotEditor(detail));
+      setHistoryVersion((version) => version + 1);
       if (detail.ai_proposals.some((proposal) => proposal.status === "pending")) {
         setRightTab("proposals");
       }
@@ -256,31 +274,39 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
   const restoreSnapshot = useCallback(
     async (snapshot: EditorSnapshot) => {
       const current = dataRef.current;
-      if (!current) return;
+      if (!current) throw new Error("Project data is unavailable.");
 
       await api.updateCaptionCues(projectId, snapshot.caption_cues);
       const targetPlacementIds = new Set(snapshot.asset_placements.map((placement) => placement.id));
       for (const placement of current.asset_placements) {
         if (!targetPlacementIds.has(placement.id)) {
-          await api.deleteAssetPlacement(projectId, placement.id);
+          await serializeByKey(
+            placementSaveQueuesRef.current,
+            placement.id,
+            () => api.deleteAssetPlacement(projectId, placement.id)
+          );
         }
       }
       const currentPlacementIds = new Set(current.asset_placements.map((placement) => placement.id));
       for (const placement of snapshot.asset_placements) {
         if (currentPlacementIds.has(placement.id)) {
-          await api.updateAssetPlacement(projectId, placement.id, {
-            start_time: placement.start_time,
-            end_time: placement.end_time,
-            asset_start_time: placement.asset_start_time,
-            volume: placement.volume,
-            canvas_x: placement.canvas_x,
-            canvas_y: placement.canvas_y,
-            canvas_width: placement.canvas_width,
-            canvas_height: placement.canvas_height,
-            opacity: placement.opacity,
-            enabled: placement.enabled,
-            track_id: placement.track_id ?? 0,
-          });
+          await serializeByKey(
+            placementSaveQueuesRef.current,
+            placement.id,
+            () => api.updateAssetPlacement(projectId, placement.id, {
+              start_time: placement.start_time,
+              end_time: placement.end_time,
+              asset_start_time: placement.asset_start_time,
+              volume: placement.volume,
+              canvas_x: placement.canvas_x,
+              canvas_y: placement.canvas_y,
+              canvas_width: placement.canvas_width,
+              canvas_height: placement.canvas_height,
+              opacity: placement.opacity,
+              enabled: placement.enabled,
+              track_id: placement.track_id ?? 0,
+            })
+          );
         } else {
           const restoredPlacement = await api.createAssetPlacement(projectId, {
             asset_id: placement.asset_id,
@@ -333,26 +359,45 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
           ? currentId
           : restored.clips[0]?.id ?? null
       );
+      return restored;
     },
     [projectId]
   );
 
   const applyHistory = useCallback(
     async (direction: "undo" | "redo") => {
-      if (historyBusy || commandBusyRef.current) return;
+      if (
+        historyBusy ||
+        commandBusyRef.current ||
+        hasPendingEditorHistoryEdits(historyRef.current)
+      ) return;
       const history = historyRef.current;
       const source = direction === "undo" ? history.past : history.future;
       const entry = source[source.length - 1];
       if (!entry) return;
       setHistoryBusy(true);
       try {
-        await restoreSnapshot(direction === "undo" ? entry.before : entry.after);
-        source.pop();
-        (direction === "undo" ? history.future : history.past).push(entry);
+        const restored = await restoreSnapshot(
+          direction === "undo" ? entry.before : entry.after
+        );
+        commitEditorHistoryMove(history, direction, entry, snapshotEditor(restored));
         setHistoryVersion((version) => version + 1);
         setSavingLabel(direction === "undo" ? "Edit undone" : "Edit redone");
       } catch (e) {
-        setSavingLabel(e instanceof Error ? e.message : `Could not ${direction} edit.`);
+        const message = e instanceof Error ? e.message : `Could not ${direction} edit.`;
+        try {
+          const refreshed = await api.getProject(projectId);
+          dataRef.current = refreshed;
+          setData(refreshed);
+          history.present = snapshotEditor(refreshed);
+        } catch (refreshError) {
+          const refreshMessage = refreshError instanceof Error
+            ? refreshError.message
+            : "Project refresh failed.";
+          setSavingLabel(`${message} The project could not be refreshed: ${refreshMessage}`);
+          return;
+        }
+        setSavingLabel(message);
       } finally {
         setHistoryBusy(false);
       }
@@ -369,6 +414,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
       const beforeData = dataRef.current;
       if (!beforeData) return;
       const before = snapshotEditor(beforeData);
+      const editSequence = beginEdit();
       commandBusyRef.current = true;
       setCommandBusy(true);
       setSavingLabel(`${label}...`);
@@ -377,7 +423,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
         const updated = await api.getProject(projectId);
         dataRef.current = updated;
         setData(updated);
-        recordEdit(before, snapshotEditor(updated));
+        recordEdit(editSequence, before, snapshotEditor(updated));
         setSelectedIds(new Set(nextSelection ?? []));
         setActiveClipId((clipId) =>
           updated.clips.some((clip) => clip.id === clipId)
@@ -395,8 +441,9 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
           const updated = await api.getProject(projectId);
           dataRef.current = updated;
           setData(updated);
-          recordEdit(before, snapshotEditor(updated));
+          recordEdit(editSequence, before, snapshotEditor(updated));
         } catch (refreshError) {
+          cancelEdit(editSequence);
           const refreshMessage =
             refreshError instanceof Error ? refreshError.message : "Project refresh failed.";
           setError(`${message} The project could not be refreshed: ${refreshMessage}`);
@@ -407,7 +454,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
         setCommandBusy(false);
       }
     },
-    [historyBusy, projectId, recordEdit]
+    [beginEdit, cancelEdit, historyBusy, projectId, recordEdit]
   );
 
   const copySelection = useCallback(
@@ -584,16 +631,15 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
           nextSelection.push(`placement:${created.id}`);
         }
 
-        for (const cue of clipboard.captions) {
-          const itemDuration = cue.end - cue.start;
-          const requestedStart = duplicate ? cue.start + 0.5 : currentTime;
-          const start = insertionTime(current.project.duration, itemDuration, requestedStart);
-          shiftedCaptions.push({
-            id: null,
-            start,
-            end: start + itemDuration,
-            text: cue.text,
-          });
+        if (clipboard.captions.length > 0) {
+          shiftedCaptions.push(
+            ...pasteCaptionGroup(
+              clipboard.captions,
+              current.project.duration,
+              currentTime,
+              duplicate
+            )
+          );
         }
 
         for (const sourceHook of clipboard.hooks) {
@@ -731,51 +777,85 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
     const currentData = dataRef.current;
     const before = beforeOverride ?? patchBeforeRef.current[clipId] ??
       (currentData ? snapshotEditor(currentData) : null);
-    if (before) patchBeforeRef.current[clipId] = before;
-    setData((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        clips: prev.clips.map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
+    if (!before) return;
+    patchBeforeRef.current[clipId] = before;
+    patchHistorySequenceRef.current[clipId] ??= beginEdit();
+    const revision = (patchRevisionRef.current[clipId] ?? 0) + 1;
+    patchRevisionRef.current[clipId] = revision;
+    const saveSequence = (clipSaveSequenceRef.current[clipId] ?? 0) + 1;
+    clipSaveSequenceRef.current[clipId] = saveSequence;
+    pendingClipPatchRef.current[clipId] = {
+      ...pendingClipPatchRef.current[clipId],
+      ...patch,
+    };
+    if (currentData) {
+      const optimistic = {
+        ...currentData,
+        clips: currentData.clips.map((clip) =>
+          clip.id === clipId ? { ...clip, ...patch } : clip
+        ),
       };
-    });
+      dataRef.current = optimistic;
+      setData(optimistic);
+    }
 
     if (patchTimersRef.current[clipId]) {
       clearTimeout(patchTimersRef.current[clipId]);
     }
     setSavingLabel("Saving...");
     patchTimersRef.current[clipId] = setTimeout(async () => {
+      delete patchTimersRef.current[clipId];
+      const savePatch = pendingClipPatchRef.current[clipId] ?? patch;
+      delete pendingClipPatchRef.current[clipId];
       try {
         const updated = await serializeByKey(
           clipSaveQueuesRef.current,
           clipId,
-          () => api.updateClip(clipId, patch)
+          () => api.updateClip(clipId, savePatch)
         );
-        setData((prev) => {
-          if (!prev) return prev;
-          return {
-            ...prev,
-            clips: prev.clips.map((c) => (c.id === clipId ? updated : c)),
-          };
-        });
+        if (clipSaveSequenceRef.current[clipId] === saveSequence) {
+          const latestData = dataRef.current;
+          if (latestData) {
+            const nextData = {
+              ...latestData,
+              clips: latestData.clips.map((clip) =>
+                clip.id === clipId ? updated : clip
+              ),
+            };
+            dataRef.current = nextData;
+            setData(nextData);
+          }
+        }
+        if (patchRevisionRef.current[clipId] !== revision) return;
         setSavingLabel("Saved");
         setTimeout(() => setSavingLabel((s) => (s === "Saved" ? null : s)), 1500);
-        if (before) {
-          recordEdit(
-            before,
-            {
-              ...before,
-              clips: before.clips.map((clip) => clip.id === clipId ? updated : clip),
-            }
-          );
+        const nextTimer = patchTimersRef.current[clipId];
+        if (nextTimer) return;
+        const editSequence = patchHistorySequenceRef.current[clipId];
+        const editBefore = patchBeforeRef.current[clipId];
+        if (editSequence !== undefined && editBefore) {
+          const after = {
+            ...editBefore,
+            clips: editBefore.clips.map((clip) =>
+              clip.id === clipId ? updated : clip
+            ),
+          };
+          recordEdit(editSequence, editBefore, after);
         }
         delete patchBeforeRef.current[clipId];
+        delete patchHistorySequenceRef.current[clipId];
       } catch (e) {
-        delete patchBeforeRef.current[clipId];
+        if (patchRevisionRef.current[clipId] === revision) {
+          const editSequence = patchHistorySequenceRef.current[clipId];
+          if (editSequence !== undefined) cancelEdit(editSequence);
+          delete patchBeforeRef.current[clipId];
+          delete patchHistorySequenceRef.current[clipId];
+          delete pendingClipPatchRef.current[clipId];
+        }
         setSavingLabel(e instanceof Error ? e.message : "Save failed");
       }
     }, debounceMs);
-  }, [recordEdit]);
+  }, [beginEdit, cancelEdit, recordEdit]);
 
   const handleWorkAreaChange = (clipId: string, start: number, end: number, commit: boolean) => {
     const segments = [{ start, end }];
@@ -800,11 +880,14 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
 
   const handleCaptionCuesChange = useCallback(
     (captionCues: CaptionCue[]) => {
-      if (!captionEditBeforeRef.current && dataRef.current) {
-        captionEditBeforeRef.current = snapshotEditor(dataRef.current);
+      const currentData = dataRef.current;
+      if (!currentData) return;
+      if (!captionEditBeforeRef.current) {
+        captionEditBeforeRef.current = snapshotEditor(currentData);
       }
+      captionEditSequenceRef.current ??= beginEdit();
       const changedIds = new Set(
-        (data?.caption_cues ?? [])
+        currentData.caption_cues
           .filter((cue): cue is CaptionCue & { id: number } => cue.id !== null)
           .filter((oldCue) => {
             const updated = captionCues.find((cue) => cue.id === oldCue.id);
@@ -812,31 +895,29 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
           })
           .map((cue) => cue.id)
       );
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              caption_cues: captionCues,
-              clips:
-                changedIds.size === 0
-                  ? prev.clips
-                  : prev.clips.map((clip) => {
-                      const wordTexts = { ...clip.caption_overrides.word_texts };
-                      for (const id of changedIds) delete wordTexts[String(id)];
-                      return {
-                        ...clip,
-                        caption_overrides: {
-                          ...clip.caption_overrides,
-                          word_texts: wordTexts,
-                          hidden_word_ids: clip.caption_overrides.hidden_word_ids.filter(
-                            (id) => !changedIds.has(id)
-                          ),
-                        },
-                      };
-                    }),
-            }
-          : prev
-      );
+      const optimistic = {
+        ...currentData,
+        caption_cues: captionCues,
+        clips:
+          changedIds.size === 0
+            ? currentData.clips
+            : currentData.clips.map((clip) => {
+                const wordTexts = { ...clip.caption_overrides.word_texts };
+                for (const id of changedIds) delete wordTexts[String(id)];
+                return {
+                  ...clip,
+                  caption_overrides: {
+                    ...clip.caption_overrides,
+                    word_texts: wordTexts,
+                    hidden_word_ids: clip.caption_overrides.hidden_word_ids.filter(
+                      (id) => !changedIds.has(id)
+                    ),
+                  },
+                };
+              }),
+      };
+      dataRef.current = optimistic;
+      setData(optimistic);
       if (captionSaveTimerRef.current) clearTimeout(captionSaveTimerRef.current);
       if (
         captionCues.some(
@@ -846,38 +927,53 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
             !Number.isFinite(cue.end) ||
             cue.start < 0 ||
             cue.end <= cue.start ||
-            cue.end > (data?.project.duration ?? 0)
+            cue.end > currentData.project.duration
         )
       ) {
+        if (captionEditSequenceRef.current !== null) {
+          cancelEdit(captionEditSequenceRef.current);
+          captionEditSequenceRef.current = null;
+          captionEditBeforeRef.current = null;
+        }
         setSavingLabel("Caption cue needs text and valid source timing");
         return;
       }
       setSavingLabel("Saving captions...");
       captionSaveTimerRef.current = setTimeout(async () => {
+        const editSequence = captionEditSequenceRef.current;
+        captionSaveTimerRef.current = null;
         try {
           const savedCues = await api.updateCaptionCues(projectId, captionCues);
-          setData((prev) => (prev ? { ...prev, caption_cues: savedCues } : prev));
+          const latestData = dataRef.current;
+          const nextData = latestData
+            ? { ...latestData, caption_cues: savedCues }
+            : null;
+          if (nextData) {
+            dataRef.current = nextData;
+            setData(nextData);
+          }
           const before = captionEditBeforeRef.current;
-          if (before) {
-            const after = dataRef.current
-              ? snapshotEditor(dataRef.current)
-              : before;
+          if (before && editSequence !== null && nextData) {
+            const after = snapshotEditor(nextData);
             after.caption_cues = savedCues.map((cue) => ({ ...cue }));
-            recordEdit(before, after);
+            recordEdit(editSequence, before, after);
           }
           captionEditBeforeRef.current = null;
+          captionEditSequenceRef.current = null;
           setSavingLabel("Captions saved");
           setTimeout(
             () => setSavingLabel((value) => value === "Captions saved" ? null : value),
             1500
           );
         } catch (e) {
+          if (editSequence !== null) cancelEdit(editSequence);
           captionEditBeforeRef.current = null;
+          captionEditSequenceRef.current = null;
           setSavingLabel(e instanceof Error ? e.message : "Could not save captions.");
         }
       }, 350);
     },
-    [data?.caption_cues, data?.project.duration, projectId, recordEdit]
+    [beginEdit, cancelEdit, projectId, recordEdit]
   );
 
   const handleTogglePlay = () => {
@@ -895,56 +991,81 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
   };
 
   const handleAddManualClip = async () => {
-    if (!data) return;
-    const before = snapshotEditor(data);
-    const dur = Math.max(10, videoDuration || data.project.duration || 60);
+    const currentData = dataRef.current;
+    if (!currentData) return;
+    const before = snapshotEditor(currentData);
+    const editSequence = beginEdit();
+    const dur = Math.max(10, videoDuration || currentData.project.duration || 60);
     const start = Math.min(Math.max(0, currentTime), Math.max(0, dur - 10));
     const end = Math.min(dur, start + 30);
     try {
       const created = await api.createClip(projectId, {
-        title: `Clip Layer ${data.clips.length + 1}`,
+        title: `Clip Layer ${currentData.clips.length + 1}`,
         start_time: Number(start.toFixed(2)),
         end_time: Number(end.toFixed(2)),
       });
-      setData((prev) => (prev ? { ...prev, clips: [...prev.clips, created] } : prev));
-      recordEdit(before, { ...before, clips: [...before.clips, created] });
+      const latestData = dataRef.current ?? currentData;
+      const updated = {
+        ...latestData,
+        clips: [...latestData.clips.filter((clip) => clip.id !== created.id), created],
+      };
+      dataRef.current = updated;
+      setData(updated);
+      recordEdit(editSequence, before, snapshotEditor(updated));
       setActiveClipId(created.id);
       seekTo(created.start_time);
     } catch (e) {
+      cancelEdit(editSequence);
       setError(e instanceof Error ? e.message : "Could not add a clip.");
     }
   };
 
   const handleDeleteClip = async (clip: ClipModel) => {
-    if (!data) return;
-    const before = snapshotEditor(data);
+    const currentData = dataRef.current;
+    if (!currentData) return;
+    const before = snapshotEditor(currentData);
+    const editSequence = beginEdit();
     try {
       await api.deleteClip(clip.id);
-      const nextClips = data.clips.filter((c) => c.id !== clip.id);
-      setData({ ...data, clips: nextClips });
-      recordEdit(before, { ...before, clips: nextClips });
+      const latestData = dataRef.current ?? currentData;
+      const updated = {
+        ...latestData,
+        clips: latestData.clips.filter((item) => item.id !== clip.id),
+      };
+      const nextClips = updated.clips;
+      dataRef.current = updated;
+      setData(updated);
+      recordEdit(editSequence, before, snapshotEditor(updated));
       if (activeClipId === clip.id) {
         setActiveClipId(nextClips[0]?.id ?? null);
       }
     } catch (e) {
+      cancelEdit(editSequence);
       setError(e instanceof Error ? e.message : "Could not delete the clip.");
     }
   };
 
   const handleSplitClip = async () => {
     if (!activeClip || !data) return;
-    const before = snapshotEditor(data);
+    const currentData = dataRef.current ?? data;
+    const before = snapshotEditor(currentData);
+    const editSequence = beginEdit();
     try {
       const split = await api.splitClip(activeClip.id, currentTime);
-      const nextClips = data.clips
+      const latestData = dataRef.current ?? currentData;
+      const nextClips = latestData.clips
+        .filter((clip) => clip.id !== split.right.id)
         .map((clip) => (clip.id === split.left.id ? split.left : clip))
         .concat(split.right)
         .sort((a, b) => a.layer_index - b.layer_index);
-      setData((prev) => (prev ? { ...prev, clips: nextClips } : prev));
+      const updated = { ...latestData, clips: nextClips };
+      dataRef.current = updated;
+      setData(updated);
       setActiveClipId(split.right.id);
-      recordEdit(before, { ...before, clips: nextClips });
+      recordEdit(editSequence, before, snapshotEditor(updated));
       setSavingLabel("Clip split");
     } catch (e) {
+      cancelEdit(editSequence);
       setSavingLabel(e instanceof Error ? e.message : "Could not split the clip.");
     }
   };
@@ -1111,6 +1232,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
     const canvasX = point ? Math.max(0, Math.min(1 - width, point.x - width / 2)) : 0.35;
     const canvasY = point ? Math.max(0, Math.min(1 - height, point.y - height / 2)) : 0.35;
     const before = snapshotEditor(currentData);
+    const editSequence = beginEdit();
     try {
       const placement = await api.createAssetPlacement(projectId, {
         asset_id: asset.id,
@@ -1125,13 +1247,17 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
         opacity: 1,
         track_id: requestedTrackId ?? 0,
       });
-      const updated = {
-        ...currentData,
-        asset_placements: [...currentData.asset_placements, placement],
-      };
+      const latestData = dataRef.current ?? currentData;
+      const updated = addAssetPlacement(latestData, placement);
       dataRef.current = updated;
       setData(updated);
-      recordEdit(before, snapshotEditor(updated));
+      recordEdit(editSequence, before, {
+        ...before,
+        asset_placements: [
+          ...before.asset_placements.filter((item) => item.id !== placement.id),
+          placement,
+        ],
+      });
       setSelectedIds(new Set([`placement:${placement.id}`]));
       setAssetMessage(
         requestedTrackId !== undefined && placement.track_id !== requestedTrackId
@@ -1139,6 +1265,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
           : null
       );
     } catch (e) {
+      cancelEdit(editSequence);
       setAssetMessage(e instanceof Error ? e.message : "Could not place the asset.");
     }
   };
@@ -1170,6 +1297,8 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
   ) => {
     const currentData = dataRef.current;
     const before = currentData ? snapshotEditor(currentData) : null;
+    if (!before) return;
+    const editSequence = beginEdit();
     const sequence = (placementSaveSequenceRef.current[placementId] ?? 0) + 1;
     placementSaveSequenceRef.current[placementId] = sequence;
     try {
@@ -1178,7 +1307,10 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
         placementId,
         () => api.updateAssetPlacement(projectId, placementId, patch)
       );
-      if (sequence !== placementSaveSequenceRef.current[placementId]) return;
+      if (sequence !== placementSaveSequenceRef.current[placementId]) {
+        cancelEdit(editSequence);
+        return;
+      }
       const latestData = dataRef.current;
       if (latestData) {
         const nextData = {
@@ -1189,10 +1321,18 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
         };
         dataRef.current = nextData;
         setData(nextData);
-        if (before) recordEdit(before, snapshotEditor(nextData));
+        recordEdit(editSequence, before, {
+          ...before,
+          asset_placements: before.asset_placements.map((item) =>
+            item.id === placementId ? updated : item
+          ),
+        });
+      } else {
+        cancelEdit(editSequence);
       }
       setAssetMessage(null);
     } catch (e) {
+      cancelEdit(editSequence);
       if (sequence !== placementSaveSequenceRef.current[placementId]) throw e;
       setAssetMessage(e instanceof Error ? e.message : "Could not update the placement.");
       setSavingLabel(e instanceof Error ? e.message : "Could not update the placement.");
@@ -1203,18 +1343,26 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
   const handlePlacementDelete = async (placementId: string) => {
     const currentData = dataRef.current;
     const before = currentData ? snapshotEditor(currentData) : null;
+    if (!currentData || !before) return;
+    const editSequence = beginEdit();
+    placementSaveSequenceRef.current[placementId] =
+      (placementSaveSequenceRef.current[placementId] ?? 0) + 1;
     try {
-      await api.deleteAssetPlacement(projectId, placementId);
-      if (currentData) {
-        const updated = {
-          ...currentData,
-          asset_placements: currentData.asset_placements.filter((item) => item.id !== placementId),
-        };
-        dataRef.current = updated;
-        setData(updated);
-        if (before) recordEdit(before, snapshotEditor(updated));
-      }
+      await serializeByKey(
+        placementSaveQueuesRef.current,
+        placementId,
+        () => api.deleteAssetPlacement(projectId, placementId)
+      );
+      const latestData = dataRef.current ?? currentData;
+      const updated = removeAssetPlacement(latestData, placementId);
+      dataRef.current = updated;
+      setData(updated);
+      recordEdit(editSequence, before, {
+        ...before,
+        asset_placements: before.asset_placements.filter((item) => item.id !== placementId),
+      });
     } catch (e) {
+      cancelEdit(editSequence);
       setAssetMessage(e instanceof Error ? e.message : "Could not remove the placement.");
     }
   };
@@ -1224,6 +1372,8 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
     const clipId = activeClip.id;
     const currentData = dataRef.current;
     const before = currentData ? snapshotEditor(currentData) : null;
+    if (!before) return;
+    const editSequence = beginEdit();
     const sequence = (clipSaveSequenceRef.current[clipId] ?? 0) + 1;
     clipSaveSequenceRef.current[clipId] = sequence;
     try {
@@ -1233,7 +1383,10 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
         clipId,
         () => api.updateClip(clipId, patch)
       );
-      if (sequence !== clipSaveSequenceRef.current[clipId]) return;
+      if (sequence !== clipSaveSequenceRef.current[clipId]) {
+        cancelEdit(editSequence);
+        return;
+      }
       const latestData = dataRef.current;
       if (latestData) {
         const nextData = {
@@ -1242,7 +1395,14 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
         };
         dataRef.current = nextData;
         setData(nextData);
-        if (before) recordEdit(before, snapshotEditor(nextData));
+        recordEdit(editSequence, before, {
+          ...before,
+          clips: before.clips.map((clip) =>
+            clip.id === clipId ? updated : clip
+          ),
+        });
+      } else {
+        cancelEdit(editSequence);
       }
       setSavingLabel("Hook transform saved");
       setTimeout(
@@ -1250,6 +1410,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
         1500
       );
     } catch (e) {
+      cancelEdit(editSequence);
       if (sequence !== clipSaveSequenceRef.current[clipId]) throw e;
       setSavingLabel(e instanceof Error ? e.message : "Could not save hook transform.");
       throw e;
@@ -1394,7 +1555,12 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
           <button
             type="button"
             onClick={() => void undoEdit()}
-            disabled={historyBusy || commandBusy || historyRef.current.past.length === 0}
+            disabled={
+              historyBusy ||
+              commandBusy ||
+              hasPendingEditorHistoryEdits(historyRef.current) ||
+              historyRef.current.past.length === 0
+            }
             title="Undo last clip or caption edit (Ctrl/Cmd+Z)"
             className="rounded-lg border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
           >
@@ -1403,7 +1569,12 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
           <button
             type="button"
             onClick={() => void redoEdit()}
-            disabled={historyBusy || commandBusy || historyRef.current.future.length === 0}
+            disabled={
+              historyBusy ||
+              commandBusy ||
+              hasPendingEditorHistoryEdits(historyRef.current) ||
+              historyRef.current.future.length === 0
+            }
             title="Redo edit (Ctrl/Cmd+Shift+Z or Ctrl+Y)"
             className="rounded-lg border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
           >
