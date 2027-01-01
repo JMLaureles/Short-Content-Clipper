@@ -92,3 +92,57 @@ def test_v1_migration_is_idempotent_and_preserves_rows(tmp_path, monkeypatch):
         assert conn.execute("SELECT COUNT(*) FROM ai_proposals").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM project_assets").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM asset_placements").fetchone()[0] == 0
+
+
+def test_v6_custom_hook_values_survive_repeated_initialization(tmp_path, monkeypatch):
+    storage_dir = tmp_path / "v6-storage"
+    storage_dir.mkdir()
+    monkeypatch.setattr(config, "STORAGE_DIR", storage_dir)
+    db.init_db()
+    project = db.create_project(
+        {
+            "id": "custom_hook_project",
+            "title": "Custom hook",
+            "source_type": "upload",
+            "video_path": None,
+            "duration": 30,
+            "prompt": "keep custom settings",
+        }
+    )
+    clip = db.create_clip(
+        project.id,
+        {
+            "id": "custom_hook_clip",
+            "title": "Custom",
+            "start_time": 2,
+            "end_time": 20,
+            "hook_text": "Custom hook",
+        },
+    )
+    db.update_clip(
+        clip.id,
+        hook_track_id=0,
+        hook_visible=False,
+        hook_start_time=0,
+        hook_end_time=7,
+        hook_canvas_x=0.0,
+        hook_canvas_y=0.25,
+        hook_canvas_width=0.45,
+        hook_canvas_height=0.14,
+        hook_rotation=-12.5,
+    )
+
+    db.init_db()
+    db.init_db()
+
+    saved = db.get_clip(clip.id)
+    assert saved is not None
+    assert saved.hook_track_id == 0
+    assert saved.hook_visible is False
+    assert saved.hook_start_time == 0
+    assert saved.hook_end_time == 7
+    assert saved.hook_canvas_x == 0.0
+    assert saved.hook_canvas_y == 0.25
+    assert saved.hook_canvas_width == 0.45
+    assert saved.hook_canvas_height == 0.14
+    assert saved.hook_rotation == -12.5

@@ -348,7 +348,7 @@ def generate_ass_subtitles(
         ),
         # Hook banner style rendered cleanly in top safe zone without Windows drawtext escaping issues
         (
-            f"Style: Hook,Arial Black,{max(1, round(58 * scale))},&H00FFFFFF,&H00FFFFFF,&H00000000,&H66000000,"
+            f"Style: Hook,Arial Black,{max(1, round(58 * scale * max(0.5, min(2.0, clip.hook_canvas_height / 0.12))))},&H00FFFFFF,&H00FFFFFF,&H00000000,&H66000000,"
             f"-1,0,0,0,100,100,0,0,3,{18 * scale:.1f},0,5,{margin_x},{margin_x},{margin_v},1"
         ),
         "",
@@ -358,9 +358,13 @@ def generate_ass_subtitles(
 
     # Optional opening hook text overlay (explicitly wrapped since WrapStyle: 2)
     if clip.hook_enabled and clip.hook_visible and clip.hook_text.strip():
+        wrap_width = max(
+            8,
+            round(26 * max(0.05, min(1.0, clip.hook_canvas_width))),
+        )
         wrapped_hook = r"\N".join(
             escape_ass_text(line)
-            for line in textwrap.wrap(clip.hook_text.strip(), width=26)
+            for line in textwrap.wrap(clip.hook_text.strip(), width=wrap_width)
         )
         hook_start = clip.hook_start_time if clip.hook_start_time > 0 else clip.start_time
         hook_end = clip.hook_end_time if clip.hook_end_time > hook_start else min(

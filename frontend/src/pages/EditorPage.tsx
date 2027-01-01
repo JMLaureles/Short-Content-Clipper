@@ -121,6 +121,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
   const [assetBusy, setAssetBusy] = useState(false);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [, setHistoryVersion] = useState(0);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [exportJob, setExportJob] = useState<JobModel | null>(null);
@@ -291,6 +292,10 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
       ) {
         return;
       }
+      if (event.key === "Escape") {
+        setSelectedIds(new Set());
+        return;
+      }
       if (!(event.ctrlKey || event.metaKey)) return;
       const key = event.key.toLowerCase();
       if (key === "z") {
@@ -304,7 +309,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [redoEdit, undoEdit]);
+  }, [redoEdit, undoEdit, setSelectedIds]);
 
   const commitClipPatch = useCallback((
     clipId: string,
@@ -737,6 +742,38 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
     }
   };
 
+  useEffect(() => {
+    const handleDeleteSelection = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.matches("input, textarea, select, [role='textbox']"))
+      ) return;
+      if (event.key !== "Delete" && event.key !== "Backspace") return;
+      if (selectedIds.size === 0) return;
+      event.preventDefault();
+      selectedIds.forEach((id) => {
+        if (id.startsWith("clip:")) {
+          const clip = dataRef.current?.clips.find((item) => item.id === id.slice(5));
+          if (clip) void handleDeleteClip(clip);
+        } else if (id.startsWith("placement:")) {
+          void handlePlacementDelete(id.slice(10));
+        } else if (id.startsWith("caption:")) {
+          const cueId = Number(id.slice(8));
+          const cues = dataRef.current?.caption_cues ?? [];
+          void handleCaptionCuesChange(cues.filter((cue) => cue.id !== cueId));
+        } else if (id.startsWith("hook:")) {
+          const clipId = id.slice(5);
+          void commitClipPatch(clipId, { hook_text: "", hook_enabled: false }, 120);
+        }
+      });
+      setSelectedIds(new Set());
+    };
+    window.addEventListener("keydown", handleDeleteSelection);
+    return () => window.removeEventListener("keydown", handleDeleteSelection);
+  }, [selectedIds, handleCaptionCuesChange, commitClipPatch]);
+
   if (loading) {
     return (
       <div className="min-h-screen bg-[#09090b] flex items-center justify-center text-zinc-400 gap-2">
@@ -933,6 +970,8 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
               onUpdateClip={(patch) => {
                 if (activeClip) void commitClipPatch(activeClip.id, patch, 120);
               }}
+              selectedIds={selectedIds}
+              onSelectionChange={setSelectedIds}
             />
           ) : (
             <div className="text-sm text-zinc-500">Video source unavailable.</div>
@@ -1073,19 +1112,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
             setData((prev) => (prev ? { ...prev, project: updated } : prev));
           }).catch((e) => setAssetMessage(e instanceof Error ? e.message : "Could not update captions."));
         }}
-        onDeleteClip={(clipId) => {
-          const clip = data.clips.find((item) => item.id === clipId);
-          if (clip) void handleDeleteClip(clip);
-        }}
-        onDeleteCaptionCues={(cueIds) => {
-          const ids = new Set(cueIds);
-          handleCaptionCuesChange(data.caption_cues.filter((cue) => cue.id === null || !ids.has(cue.id)));
-        }}
-        onDeletePlacement={(placementId) => void handlePlacementDelete(placementId)}
         onToggleClipEnabled={(clip) => commitClipPatch(clip.id, { enabled: !clip.enabled }, 50)}
-        onTogglePlacementEnabled={(placementId, enabled) =>
-          void handlePlacementUpdate(placementId, { enabled })
-        }
         onUpdateHook={(clipId, start, end) =>
           commitClipPatch(
             clipId,
@@ -1093,6 +1120,8 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
             120
           )
         }
+        selectedIds={selectedIds}
+        onSelectionChange={setSelectedIds}
       />
 
       <ExportModal

@@ -19,8 +19,6 @@ export interface CaptionCue {
   start: number;
   end: number;
   text: string;
-  visible?: boolean;
-  track_id?: number;
 }
 
 export interface TranscriptSegment {

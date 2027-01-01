@@ -31,8 +31,6 @@ class CaptionCue(BaseModel):
     start: float = Field(ge=0)
     end: float = Field(gt=0)
     text: str = Field(min_length=1, max_length=500)
-    visible: bool = True
-    track_id: int = Field(default=0, ge=0)
 
     @model_validator(mode="after")
     def validate_cue(self) -> "CaptionCue":

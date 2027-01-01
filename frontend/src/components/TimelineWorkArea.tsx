@@ -17,12 +17,10 @@ interface Props {
   onWorkAreaChange: (clipId: string, start: number, end: number, commit: boolean) => void;
   captionsEnabled: boolean;
   onToggleCaptions: () => void;
-  onDeleteClip: (clipId: string) => void;
-  onDeleteCaptionCues: (cueIds: Array<number | null>) => void;
-  onDeletePlacement: (placementId: string) => void;
   onToggleClipEnabled: (clip: ClipModel) => void;
-  onTogglePlacementEnabled: (placementId: string, enabled: boolean) => void;
   onUpdateHook: (clipId: string, start: number, end: number) => void;
+  selectedIds: Set<string>;
+  onSelectionChange: (ids: Set<string>) => void;
 }
 
 const HEIGHT_STORAGE_KEY = "content_clipper_timeline_height";
@@ -48,11 +46,10 @@ export function TimelineWorkArea({
   onWorkAreaChange,
   captionsEnabled,
   onToggleCaptions,
-  onDeleteClip,
-  onDeleteCaptionCues,
-  onDeletePlacement,
   onToggleClipEnabled,
   onUpdateHook,
+  selectedIds,
+  onSelectionChange,
 }: Props) {
   const trackAreaRef = useRef<HTMLDivElement>(null);
   const trackScrollRef = useRef<HTMLDivElement>(null);
@@ -70,8 +67,7 @@ export function TimelineWorkArea({
   const [isResizing, setIsResizing] = useState(false);
   const [timelineZoom, setTimelineZoom] = useState(1);
   const [viewportWidth, setViewportWidth] = useState(0);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [, setMarquee] = useState<{ startX: number; startTime: number; endTime: number } | null>(null);
+  const [marqueeRect, setMarqueeRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [draggingPlayhead, setDraggingPlayhead] = useState(false);
 
@@ -89,36 +85,6 @@ export function TimelineWorkArea({
     return () => window.removeEventListener("resize", onWinResize);
   }, []);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        (target.isContentEditable ||
-          target.matches("input, textarea, select, [role='textbox']"))
-      ) return;
-      if (event.key === "Escape") {
-        setSelectedIds(new Set());
-        return;
-      }
-      if (event.key !== "Delete" && event.key !== "Backspace") return;
-      if (selectedIds.size === 0) return;
-      event.preventDefault();
-      const cueIds: Array<number | null> = [];
-      selectedIds.forEach((id) => {
-        if (id.startsWith("clip:")) onDeleteClip(id.slice(5));
-        if (id.startsWith("caption:")) {
-          const raw = id.slice(8);
-          if (raw) cueIds.push(Number(raw));
-        }
-        if (id.startsWith("placement:")) onDeletePlacement(id.slice(10));
-      });
-      if (cueIds.length) onDeleteCaptionCues(cueIds);
-      setSelectedIds(new Set());
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectedIds, onDeleteClip, onDeleteCaptionCues, onDeletePlacement]);
 
   const startResizeDrag = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -187,52 +153,70 @@ export function TimelineWorkArea({
   };
 
   const toggleSelection = (id: string, addToSelection: boolean) => {
-    setSelectedIds((current) => {
-      const next = addToSelection ? new Set(current) : new Set<string>();
-      if (addToSelection && next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+    const next = addToSelection ? new Set(selectedIds) : new Set<string>();
+    if (addToSelection && next.has(id)) next.delete(id);
+    else next.add(id);
+    onSelectionChange(next);
   };
 
   const startMarquee = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
+    const target = e.target as HTMLElement;
+    if (target.closest('[data-timeline-item="true"]')) return;
     e.preventDefault();
-    const startTime = clientXToTime(e.clientX);
-    setMarquee({ startX: e.clientX, startTime, endTime: startTime });
-    setSelectedIds(new Set());
+    const trackRect = trackAreaRef.current?.getBoundingClientRect();
+    if (!trackRect) return;
+    const startX = e.clientX - trackRect.left;
+    const startY = e.clientY - trackRect.top;
+    const addToSelection = e.shiftKey;
+    const initialSelection = addToSelection ? new Set(selectedIds) : new Set<string>();
+    let lastEndX = startX;
+    let lastEndY = startY;
+    setMarqueeRect({ left: startX, top: startY, width: 0, height: 0 });
+    const finish = (endX: number, endY: number) => {
+      const left = Math.max(0, Math.min(startX, endX));
+      const top = Math.max(0, Math.min(startY, endY));
+      const right = Math.min(trackRect.width, Math.max(startX, endX));
+      const bottom = Math.min(trackRect.height, Math.max(startY, endY));
+      const rect = new DOMRect(trackRect.left + left, trackRect.top + top, right - left, bottom - top);
+      const next = new Set(initialSelection);
+      trackAreaRef.current
+        ?.querySelectorAll<HTMLElement>('[data-timeline-item="true"]')
+        .forEach((item) => {
+          const itemRect = item.getBoundingClientRect();
+          const intersects =
+            itemRect.left < rect.right &&
+            itemRect.right > rect.left &&
+            itemRect.top < rect.bottom &&
+            itemRect.bottom > rect.top;
+          if (!intersects) return;
+          const id = item.dataset.selectionId;
+          if (id) next.add(id);
+        });
+      onSelectionChange(next);
+    };
     const onMove = (ev: PointerEvent) => {
-      const endTime = clientXToTime(ev.clientX);
-      setMarquee({ startX: e.clientX, startTime, endTime });
+      const endX = ev.clientX - trackRect.left;
+      const endY = ev.clientY - trackRect.top;
+      lastEndX = endX;
+      lastEndY = endY;
+      setMarqueeRect({
+        left: Math.max(0, Math.min(startX, endX)),
+        top: Math.max(0, Math.min(startY, endY)),
+        width: Math.abs(endX - startX),
+        height: Math.abs(endY - startY),
+      });
     };
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
-      setMarquee((current) => {
-        if (!current) return null;
-        const low = Math.min(current.startTime, current.endTime);
-        const high = Math.max(current.startTime, current.endTime);
-        if (high - low < 0.05) return null;
-        setSelectedIds((existing) => {
-          const next = new Set(existing);
-          clips.forEach((clip) => {
-            if (clip.end_time >= low && clip.start_time <= high) next.add(`clip:${clip.id}`);
-          });
-          captionCues.forEach((cue) => {
-            if (cue.end >= low && cue.start <= high && cue.id !== null) next.add(`caption:${cue.id}`);
-          });
-          assetPlacements.forEach((placement) => {
-            if (placement.end_time >= low && placement.start_time <= high) {
-              next.add(`placement:${placement.id}`);
-            }
-          });
-          return next;
-        });
-        return null;
-      });
+      window.removeEventListener("pointercancel", onUp);
+      finish(lastEndX, lastEndY);
+      setMarqueeRect(null);
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   };
 
   const startPlayheadDrag = (e: React.PointerEvent) => {
@@ -596,9 +580,11 @@ export function TimelineWorkArea({
               const color = LAYER_COLORS[idx % LAYER_COLORS.length];
               const isActive = clip.id === activeClip?.id;
               return (
-                <button
+                <div
                   key={clip.id}
                   onClick={() => onSelectClip(clip.id)}
+                  role="button"
+                  tabIndex={0}
                   className={`w-full h-8 px-2.5 flex items-center gap-2 text-left border-b border-zinc-900 transition ${
                     isActive ? "bg-violet-500/15 text-white" : "text-zinc-400 hover:bg-zinc-900/70"
                   }`}
@@ -617,7 +603,7 @@ export function TimelineWorkArea({
                   </button>
                   <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: color }} />
                   <span className="text-[11px] font-medium truncate">Layer {idx + 1}</span>
-                </button>
+                </div>
               );
             })}
             <div className="w-full h-9 px-2.5 flex items-center text-left border-b border-zinc-900 text-cyan-300">
@@ -673,7 +659,7 @@ export function TimelineWorkArea({
           <div
             ref={trackAreaRef}
             onPointerDown={(event) => {
-              if (event.target === event.currentTarget) startMarquee(event);
+              startMarquee(event);
             }}
             className="relative select-none"
             style={{ width: `${timelineWidth}px` }}
@@ -685,6 +671,17 @@ export function TimelineWorkArea({
                 style={{
                   left: `${timeToPct(activeClip.start_time)}%`,
                   width: `${Math.max(0.5, timeToPct(activeClip.end_time) - timeToPct(activeClip.start_time))}%`,
+                }}
+              />
+            )}
+            {marqueeRect && (
+              <div
+                className="pointer-events-none absolute z-40 border border-violet-300 bg-violet-500/15"
+                style={{
+                  left: `${marqueeRect.left}px`,
+                  top: `${marqueeRect.top}px`,
+                  width: `${marqueeRect.width}px`,
+                  height: `${marqueeRect.height}px`,
                 }}
               />
             )}
@@ -703,6 +700,8 @@ export function TimelineWorkArea({
                   className="relative h-8 border-b border-zinc-900/80"
                 >
                   <div
+                    data-timeline-item="true"
+                    data-selection-id={`clip:${clip.id}`}
                     onPointerDown={(e) => {
                       toggleSelection(`clip:${clip.id}`, e.shiftKey);
                       if (!isActive) {
@@ -756,6 +755,8 @@ export function TimelineWorkArea({
                 return (
                   <div
                     key={cue.id ?? `caption-${index}`}
+                    data-timeline-item="true"
+                    data-selection-id={cue.id !== null ? `caption:${cue.id}` : undefined}
                     onPointerDown={(event) => {
                       if (cue.id !== null) toggleSelection(`caption:${cue.id}`, event.shiftKey);
                       startCaptionCueDrag(event, cue, "move");
@@ -771,7 +772,7 @@ export function TimelineWorkArea({
                     style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
                     className={`absolute top-1 bottom-1 flex cursor-grab items-stretch overflow-hidden rounded border border-cyan-500/50 bg-cyan-500/20 text-left text-[9px] text-cyan-100 hover:bg-cyan-500/35 active:cursor-grabbing ${
                       cue.id !== null && selectedIds.has(`caption:${cue.id}`) ? "ring-2 ring-cyan-200" : ""
-                    } ${cue.visible === false ? "opacity-30" : ""}`}
+                    }`}
                   >
                     <div
                       onPointerDown={(event) => startCaptionCueDrag(event, cue, "start")}
@@ -802,6 +803,8 @@ export function TimelineWorkArea({
                     className="relative h-8 border-b border-zinc-900/80 bg-amber-950/10"
                   >
                     <div
+                      data-timeline-item="true"
+                      data-selection-id={`hook:${clip.id}`}
                       onPointerDown={(event) => {
                         event.preventDefault();
                         event.stopPropagation();
@@ -857,6 +860,8 @@ export function TimelineWorkArea({
                     return (
                       <button
                         key={placement.id}
+                        data-timeline-item="true"
+                        data-selection-id={`placement:${placement.id}`}
                         type="button"
                         onPointerDown={(event) =>
                           toggleSelection(`placement:${placement.id}`, event.shiftKey)

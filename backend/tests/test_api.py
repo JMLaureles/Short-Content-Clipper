@@ -326,7 +326,7 @@ def test_caption_cues_are_initialized_edited_and_persisted_separately():
         detail = client.get(f"/api/projects/{pid}")
         assert detail.status_code == 200
         assert detail.json()["caption_cues"] == [
-            {"id": 0, "start": 1.0, "end": 2.0, "text": "Original", "visible": True, "track_id": 0}
+            {"id": 0, "start": 1.0, "end": 2.0, "text": "Original"}
         ]
 
         updated = client.put(

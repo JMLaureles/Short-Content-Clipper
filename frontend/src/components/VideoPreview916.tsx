@@ -36,6 +36,8 @@ interface Props {
     patch: Partial<Pick<AssetPlacementModel, "canvas_x" | "canvas_y" | "canvas_width" | "canvas_height">>
   ) => void;
   onUpdateClip?: (patch: Partial<ClipModel>) => void;
+  selectedIds?: Set<string>;
+  onSelectionChange?: (ids: Set<string>) => void;
 }
 
 interface DisplayWord {
@@ -117,6 +119,8 @@ export function VideoPreview916({
   onLoadedMetadata,
   onUpdatePlacement,
   onUpdateClip,
+  selectedIds,
+  onSelectionChange,
 }: Props) {
   const template = getCaptionTemplate(clip?.caption_template_id ?? "hormozi_pop");
   const [zoom, setZoom] = useState(1);
@@ -130,7 +134,11 @@ export function VideoPreview916({
   const outputCanvasRef = useRef<HTMLDivElement>(null);
   const assetVideoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const assetAudioRefs = useRef<Record<string, HTMLAudioElement | null>>({});
-  const [selectedCanvasId, setSelectedCanvasId] = useState<string | null>(null);
+  const [placementTransformOverrides, setPlacementTransformOverrides] = useState<
+    Record<string, Partial<Pick<AssetPlacementModel, "canvas_x" | "canvas_y" | "canvas_width" | "canvas_height">>>
+  >({});
+  const [hookTransformOverride, setHookTransformOverride] = useState<Partial<Pick<ClipModel,
+    "hook_canvas_x" | "hook_canvas_y" | "hook_canvas_width" | "hook_canvas_height">> | null>(null);
 
   useEffect(() => {
     const previewArea = previewAreaRef.current;
@@ -361,7 +369,10 @@ export function VideoPreview916({
     if (!onUpdatePlacement) return;
     event.preventDefault();
     event.stopPropagation();
-    setSelectedCanvasId(`placement:${placement.id}`);
+    const id = `placement:${placement.id}`;
+    onSelectionChange?.(
+      event.shiftKey ? new Set([...(selectedIds ?? []), id]) : new Set([id])
+    );
     const canvas = outputCanvasRef.current?.getBoundingClientRect();
     if (!canvas) return;
     const originX = event.clientX;
@@ -372,27 +383,36 @@ export function VideoPreview916({
       w: placement.canvas_width,
       h: placement.canvas_height,
     };
+    let finalPatch: Partial<Pick<AssetPlacementModel, "canvas_x" | "canvas_y" | "canvas_width" | "canvas_height">> = {};
     const move = (ev: PointerEvent) => {
       if (resize) {
         const nextWidth = Math.max(0.05, Math.min(1 - origin.x, origin.w + (ev.clientX - originX) / canvas.width));
         const nextHeight = Math.max(0.05, Math.min(1 - origin.y, origin.h + (ev.clientY - originY) / canvas.height));
-        onUpdatePlacement(placement.id, {
+        finalPatch = {
           canvas_width: Number(nextWidth.toFixed(4)),
           canvas_height: Number(nextHeight.toFixed(4)),
-        });
+        };
       } else {
         const nextX = Math.max(0, Math.min(1 - origin.w, origin.x + (ev.clientX - originX) / canvas.width));
         const nextY = Math.max(0, Math.min(1 - origin.h, origin.y + (ev.clientY - originY) / canvas.height));
-        onUpdatePlacement(placement.id, {
+        finalPatch = {
           canvas_x: Number(nextX.toFixed(4)),
           canvas_y: Number(nextY.toFixed(4)),
-        });
+        };
       }
+      setPlacementTransformOverrides((current) => ({
+        ...current,
+        [placement.id]: {
+          ...current[placement.id],
+          ...finalPatch,
+        },
+      }));
     };
     const end = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointercancel", end);
+      if (Object.keys(finalPatch).length > 0) onUpdatePlacement(placement.id, finalPatch);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", end);
@@ -403,7 +423,7 @@ export function VideoPreview916({
     if (!clip || !onUpdateClip) return;
     event.preventDefault();
     event.stopPropagation();
-    setSelectedCanvasId(`hook:${clip.id}`);
+    onSelectionChange?.(new Set([`hook:${clip.id}`]));
     const canvas = outputCanvasRef.current?.getBoundingClientRect();
     if (!canvas) return;
     const originX = event.clientX;
@@ -414,27 +434,31 @@ export function VideoPreview916({
       w: clip.hook_canvas_width ?? 0.8,
       h: clip.hook_canvas_height ?? 0.12,
     };
+    let finalPatch: Partial<Pick<ClipModel,
+      "hook_canvas_x" | "hook_canvas_y" | "hook_canvas_width" | "hook_canvas_height">> = {};
     const move = (ev: PointerEvent) => {
       if (resize) {
         const nextWidth = Math.max(0.05, Math.min(1 - origin.x, origin.w + (ev.clientX - originX) / canvas.width));
         const nextHeight = Math.max(0.05, Math.min(1 - origin.y, origin.h + (ev.clientY - originY) / canvas.height));
-        onUpdateClip({
+        finalPatch = {
           hook_canvas_width: Number(nextWidth.toFixed(4)),
           hook_canvas_height: Number(nextHeight.toFixed(4)),
-        });
+        };
       } else {
         const nextX = Math.max(0, Math.min(1 - origin.w, origin.x + (ev.clientX - originX) / canvas.width));
         const nextY = Math.max(0, Math.min(1 - origin.h, origin.y + (ev.clientY - originY) / canvas.height));
-        onUpdateClip({
+        finalPatch = {
           hook_canvas_x: Number(nextX.toFixed(4)),
           hook_canvas_y: Number(nextY.toFixed(4)),
-        });
+        };
       }
+      setHookTransformOverride((current) => ({ ...current, ...finalPatch }));
     };
     const end = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointercancel", end);
+      if (Object.keys(finalPatch).length > 0) onUpdateClip(finalPatch);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", end);
@@ -461,9 +485,9 @@ export function VideoPreview916({
       >
         <div
           ref={outputCanvasRef}
-          onClick={() => {
+          onClick={(event) => {
             if (panMode || didDragRef.current) return;
-            onTogglePlay();
+            if (event.target === event.currentTarget) onSelectionChange?.(new Set());
           }}
           className={`relative h-full max-h-full max-w-full rounded-2xl overflow-hidden bg-black border border-zinc-800 shadow-[0_20px_60px_rgba(0,0,0,0.65)] ${
             panMode ? (isDraggingPan ? "cursor-grabbing" : "cursor-grab") : "cursor-pointer"
@@ -496,20 +520,25 @@ export function VideoPreview916({
           style={{ objectPosition: isBlur ? "center" : `${objectPosX} center` }}
         />
 
-        {activeAssetPlacements.map((placement) =>
-          placement.asset_type === "image" ? (
+        {activeAssetPlacements.map((placement) => {
+          const displayPlacement = {
+            ...placement,
+            ...placementTransformOverrides[placement.id],
+          };
+          return displayPlacement.asset_type === "image" ? (
             <div
               key={placement.id}
-              onPointerDown={(event) => startCanvasObjectDrag(event, placement)}
+              onPointerDown={(event) => startCanvasObjectDrag(event, displayPlacement)}
+              onClick={(event) => event.stopPropagation()}
               className={`absolute z-[15] cursor-move ${
-                selectedCanvasId === `placement:${placement.id}` ? "ring-2 ring-violet-300" : ""
+                selectedIds?.has(`placement:${placement.id}`) ? "ring-2 ring-violet-300" : ""
               }`}
               style={{
-                left: `${placement.canvas_x * 100}%`,
-                top: `${placement.canvas_y * 100}%`,
-                width: `${placement.canvas_width * 100}%`,
-                height: `${placement.canvas_height * 100}%`,
-                opacity: placement.opacity,
+                left: `${displayPlacement.canvas_x * 100}%`,
+                top: `${displayPlacement.canvas_y * 100}%`,
+                width: `${displayPlacement.canvas_width * 100}%`,
+                height: `${displayPlacement.canvas_height * 100}%`,
+                opacity: displayPlacement.opacity,
               }}
             >
               <img
@@ -518,9 +547,9 @@ export function VideoPreview916({
                 draggable={false}
                 className="pointer-events-none h-full w-full object-contain"
               />
-              {selectedCanvasId === `placement:${placement.id}` && (
+              {selectedIds?.has(`placement:${placement.id}`) && (
                 <div
-                  onPointerDown={(event) => startCanvasObjectDrag(event, placement, true)}
+                  onPointerDown={(event) => startCanvasObjectDrag(event, displayPlacement, true)}
                   className="absolute -right-1.5 -bottom-1.5 h-3 w-3 rounded-sm border border-white bg-violet-500 cursor-nwse-resize"
                 />
               )}
@@ -528,16 +557,17 @@ export function VideoPreview916({
           ) : placement.asset_type === "footage" ? (
             <div
               key={placement.id}
-              onPointerDown={(event) => startCanvasObjectDrag(event, placement)}
+              onPointerDown={(event) => startCanvasObjectDrag(event, displayPlacement)}
+              onClick={(event) => event.stopPropagation()}
               className={`absolute z-[15] cursor-move ${
-                selectedCanvasId === `placement:${placement.id}` ? "ring-2 ring-violet-300" : ""
+                selectedIds?.has(`placement:${placement.id}`) ? "ring-2 ring-violet-300" : ""
               }`}
               style={{
-                left: `${placement.canvas_x * 100}%`,
-                top: `${placement.canvas_y * 100}%`,
-                width: `${placement.canvas_width * 100}%`,
-                height: `${placement.canvas_height * 100}%`,
-                opacity: placement.opacity,
+                left: `${displayPlacement.canvas_x * 100}%`,
+                top: `${displayPlacement.canvas_y * 100}%`,
+                width: `${displayPlacement.canvas_width * 100}%`,
+                height: `${displayPlacement.canvas_height * 100}%`,
+                opacity: displayPlacement.opacity,
               }}
             >
               <video
@@ -550,9 +580,9 @@ export function VideoPreview916({
                 preload="auto"
                 className="pointer-events-none h-full w-full object-contain"
               />
-              {selectedCanvasId === `placement:${placement.id}` && (
+              {selectedIds?.has(`placement:${placement.id}`) && (
                 <div
-                  onPointerDown={(event) => startCanvasObjectDrag(event, placement, true)}
+                  onPointerDown={(event) => startCanvasObjectDrag(event, displayPlacement, true)}
                   className="absolute -right-1.5 -bottom-1.5 h-3 w-3 rounded-sm border border-white bg-violet-500 cursor-nwse-resize"
                 />
               )}
@@ -566,8 +596,8 @@ export function VideoPreview916({
               src={placement.asset_url}
               preload="auto"
             />
-          )
-        )}
+          );
+        })}
 
         {/* Subtle platform safe-zone overlay indicator */}
         <div
@@ -583,24 +613,28 @@ export function VideoPreview916({
         {showHook && clip && (
           <div
             onPointerDown={(event) => startHookDrag(event)}
+            onClick={(event) => event.stopPropagation()}
             className={`absolute z-30 flex cursor-move justify-center rounded-lg bg-black/80 px-3 py-1.5 text-center shadow-xl border border-white/10 ${
-              selectedCanvasId === `hook:${clip.id}` ? "ring-2 ring-amber-300" : ""
+              selectedIds?.has(`hook:${clip.id}`) ? "ring-2 ring-amber-300" : ""
             }`}
             style={{
-              left: `${(clip.hook_canvas_x ?? 0.1) * 100}%`,
-              top: `${(clip.hook_canvas_y ?? 0.12) * 100}%`,
-              width: `${(clip.hook_canvas_width ?? 0.8) * 100}%`,
-              height: `${(clip.hook_canvas_height ?? 0.12) * 100}%`,
+              left: `${((hookTransformOverride?.hook_canvas_x ?? clip.hook_canvas_x) ?? 0.1) * 100}%`,
+              top: `${((hookTransformOverride?.hook_canvas_y ?? clip.hook_canvas_y) ?? 0.12) * 100}%`,
+              width: `${((hookTransformOverride?.hook_canvas_width ?? clip.hook_canvas_width) ?? 0.8) * 100}%`,
+              height: `${((hookTransformOverride?.hook_canvas_height ?? clip.hook_canvas_height) ?? 0.12) * 100}%`,
               transform: `rotate(${clip.hook_rotation ?? 0}deg)`,
             }}
           >
               <span
                 className="m-auto text-sm font-black tracking-tight text-white leading-snug"
-                style={{ fontFamily: '"Arial Black", Impact, sans-serif' }}
+                style={{
+                  fontFamily: '"Arial Black", Impact, sans-serif',
+                  fontSize: `${Math.max(12, 58 * (canvasHeight / 1920) * Math.max(0.5, Math.min(2, (clip.hook_canvas_height ?? 0.12) / 0.12)))}px`,
+                }}
               >
                 {clip.hook_text}
               </span>
-            {selectedCanvasId === `hook:${clip.id}` && (
+            {selectedIds?.has(`hook:${clip.id}`) && (
               <div
                 onPointerDown={(event) => startHookDrag(event, true)}
                 className="absolute -right-1.5 -bottom-1.5 h-3 w-3 rounded-sm border border-white bg-amber-500 cursor-nwse-resize"

@@ -113,6 +113,32 @@ def test_disabling_speech_captions_keeps_hook_overlay(tmp_path: Path):
     assert "SPOKEN" not in content
 
 
+def test_transformed_hook_is_exported_at_canvas_position_and_rotation(tmp_path: Path):
+    clip = _sample_clip(
+        hook_text="Move me",
+        hook_start_time=11.0,
+        hook_end_time=15.0,
+        hook_canvas_x=0.0,
+        hook_canvas_y=0.25,
+        hook_canvas_width=0.45,
+        hook_canvas_height=0.14,
+        hook_rotation=-12.5,
+    )
+    out = tmp_path / "transformed_hook.ass"
+    generate_ass_subtitles(
+        clip,
+        [],
+        out,
+        effective_segments=[TimeSegment(start=10.0, end=20.0)],
+        output_width=540,
+        output_height=960,
+    )
+    content = out.read_text(encoding="utf-8")
+    assert "Move me" in content
+    assert "\\pos(121.5,307.2)" in content
+    assert "\\frz(-12.5)" in content
+
+
 def test_ass_output_resolution_and_style_scale_with_custom_canvas(tmp_path: Path):
     out = tmp_path / "custom_resolution.ass"
     generate_ass_subtitles(

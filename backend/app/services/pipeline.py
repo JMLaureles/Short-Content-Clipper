@@ -621,7 +621,7 @@ async def run_export_pipeline(project_id: str, job_id: str, clip_ids: list[str] 
 
     if clip_ids:
         wanted = set(clip_ids)
-        targets = [c for c in all_clips if c.id in wanted]
+        targets = [c for c in all_clips if c.id in wanted and c.enabled]
     else:
         targets = [c for c in all_clips if c.enabled]
 

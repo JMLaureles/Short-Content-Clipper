@@ -43,6 +43,9 @@ def _connect() -> sqlite3.Connection:
 def init_db() -> None:
     with _lock:
         with _connect() as conn:
+            old_user_version = int(
+                conn.execute("PRAGMA user_version").fetchone()[0] or 0
+            )
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS projects (
@@ -246,14 +249,16 @@ def init_db() -> None:
                 WHERE transcription_status = 'pending'
                 """
             )
-            conn.execute(
-                """
-                UPDATE clips
-                SET hook_start_time = start_time,
-                    hook_end_time = MIN(end_time, start_time + hook_duration)
-                WHERE hook_start_time = 0 OR hook_end_time = 3
-                """
-            )
+            if old_user_version < 6:
+                conn.execute(
+                    """
+                    UPDATE clips
+                    SET hook_start_time = start_time,
+                        hook_end_time = MIN(end_time, start_time + hook_duration)
+                    WHERE (hook_start_time IS NULL OR hook_start_time = 0)
+                      AND (hook_end_time IS NULL OR hook_end_time = 3)
+                    """
+                )
             conn.execute("PRAGMA user_version = 6")
             conn.commit()
 
@@ -324,15 +329,15 @@ def _row_to_clip(row: sqlite3.Row) -> ClipModel:
         caption_overrides=CaptionOverride(**raw_overrides),
         hook_enabled=bool(row["hook_enabled"]),
         hook_duration=float(row["hook_duration"] or 3.0),
-        hook_track_id=int(row["hook_track_id"] or 0),
+        hook_track_id=int(row["hook_track_id"]) if row["hook_track_id"] is not None else 0,
         hook_visible=bool(row["hook_visible"]),
-        hook_start_time=float(row["hook_start_time"] or row["start_time"]),
-        hook_end_time=float(row["hook_end_time"] or min(row["end_time"], row["start_time"] + 3.0)),
-        hook_canvas_x=float(row["hook_canvas_x"] or 0.1),
-        hook_canvas_y=float(row["hook_canvas_y"] or 0.12),
-        hook_canvas_width=float(row["hook_canvas_width"] or 0.8),
-        hook_canvas_height=float(row["hook_canvas_height"] or 0.12),
-        hook_rotation=float(row["hook_rotation"] or 0.0),
+        hook_start_time=float(row["hook_start_time"]) if row["hook_start_time"] is not None else float(row["start_time"]),
+        hook_end_time=float(row["hook_end_time"]) if row["hook_end_time"] is not None else min(float(row["end_time"]), float(row["start_time"]) + 3.0),
+        hook_canvas_x=float(row["hook_canvas_x"]) if row["hook_canvas_x"] is not None else 0.1,
+        hook_canvas_y=float(row["hook_canvas_y"]) if row["hook_canvas_y"] is not None else 0.12,
+        hook_canvas_width=float(row["hook_canvas_width"]) if row["hook_canvas_width"] is not None else 0.8,
+        hook_canvas_height=float(row["hook_canvas_height"]) if row["hook_canvas_height"] is not None else 0.12,
+        hook_rotation=float(row["hook_rotation"]) if row["hook_rotation"] is not None else 0.0,
         auto_trim_pauses=bool(row["auto_trim_pauses"]),
         pause_threshold=float(row["pause_threshold"] or 0.75),
         export_path=row["export_path"],
@@ -841,8 +846,6 @@ def list_caption_cues(project_id: str) -> list[CaptionCue]:
                     start=float(row["start_time"]),
                     end=float(row["end_time"]),
                     text=row["text"],
-                    visible=bool(row["visible"]),
-                    track_id=int(row["track_id"] or 0),
                 )
                 for row in rows
             ]
@@ -887,8 +890,8 @@ def ensure_caption_cues(
                         cue.start,
                         cue.end,
                         cue.text.strip(),
-                        1 if cue.visible else 0,
-                        cue.track_id,
+                        1,
+                        0,
                     ),
                 )
             conn.commit()
@@ -984,8 +987,8 @@ def replace_caption_cues(project_id: str, cues: list[CaptionCue]) -> list[Captio
                         cue.start,
                         cue.end,
                         cue.text.strip(),
-                        1 if cue.visible else 0,
-                        cue.track_id,
+                        1,
+                        0,
                     ),
                 )
             conn.execute(
