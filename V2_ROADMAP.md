@@ -158,3 +158,35 @@ Inspect the existing segment, clip, caption, and history structures first. Imple
 - yt-dlp `DownloadError` details remain visible and are augmented with recovery steps for unavailable/restricted sources; retry UI distinguishes reusing an existing downloaded file from retrying the original YouTube URL.
 - Live download, progress callback, ffprobe, and failure-cleanup checks passed with a short public video in temporary storage. A separate unavailable test URL returned yt-dlp's provider error. This does not certify every private/age-restricted case.
 - Live English/Japanese Whisper inference remains unverified because no model is cached; do not mark final integration fully verified until representative inference can run.
+
+## v2.1 Phase B — Timeline Interaction Foundation
+
+### Acceptance
+
+- Individual and grouped item selection works across clips, captions, and assets.
+- Delete/Backspace removes selected items; Escape clears selection.
+- Playhead is draggable and synchronized; hover/drag time is visible.
+- Timeline zoom slider/controls preserve source and playhead mapping.
+- Clip, caption, and placement visibility affects preview/export or is explicitly represented as hidden.
+
+### Implemented behavior
+
+- Shift-click toggles item selection; time-range marquee selects intersecting items.
+- The playhead can be dragged from ruler or timeline.
+- The existing zoom controls are accompanied by a 1–8x slider and synchronized horizontal scrolling.
+
+## v2.1 Phase C — Unified Layers and Editing Canvas
+
+### Acceptance
+
+- Asset placements occupy independent tracks and overlapping placements receive separate compatible tracks.
+- Hook text is a persistent independent text object with timing and canvas transforms.
+- Canvas objects are selectable and support direct drag/resize.
+- Numeric controls remain available and remain consistent with preview/export coordinates.
+
+### Implemented behavior
+
+- SQLite v6 adds placement/caption track metadata and persisted hook object fields.
+- Placement creation allocates the lowest non-overlapping type-compatible track.
+- Hook text supports independent source timing, visibility, track ID, normalized position/size, and rotation.
+- Active image/footage placements and hook text support direct canvas drag and bottom-right resize; numeric controls remain available.

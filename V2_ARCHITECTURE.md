@@ -129,3 +129,18 @@ Highlight providers consume transcript context when available. Without it, the p
 - **Caption controls:** Caption cue cards use wrapping timestamp/action rows; split, merge, and delete controls remain inside the card and can move below narrow inputs. The delete action no longer relies on a fixed outside/right-edge position.
 - **Prompt assets:** The Home page retains supplementary `File` objects in React state, appends supported image/video/audio types by file picker or drop, prevents exact duplicates, and renders image object-URL previews. Video, audio, and unsupported fallbacks use file-type icons.
 - **Asset validation:** Uploaded files are first written to a temporary path that preserves the original suffix (for example, `asset.uploading.png`) so ffprobe and format decoders receive useful filename context. Successful validation replaces the temporary file with the stable project asset path.
+
+## v2.1 Phase B — Timeline interaction
+
+- **Shared selection model:** Timeline item IDs are represented in frontend state as `clip:<id>`, `caption:<id>`, and `placement:<id>`. Selection supports individual/Shift-toggle and time-intersection marquee selection. Delete/Backspace dispatch project deletion callbacks for all selected item types; Escape clears selection.
+- **Visibility:** Clip visibility uses the existing persisted `clips.enabled` field. Caption visibility uses `projects.captions_enabled`. Asset placement visibility uses `asset_placements.enabled`. Hidden objects are suppressed in preview/export or remain visually dimmed on the timeline where explicitly implemented.
+- **Playhead:** The ruler and timeline playhead are pointer-draggable and call the existing source seek path. Pointer hover and drag display formatted source time. Timeline zoom remains viewport-only and preserves the existing source/playhead mapping.
+- **Zoom:** Existing Fit and +/- controls share a continuous 1–8x zoom slider. Horizontal scrolling remains synchronized between ruler and track bars.
+
+## v2.1 Phase C — Independent tracks and canvas
+
+- **SQLite v6:** `asset_placements.track_id` and `caption_cues.visible/track_id` are idempotent migration columns. Each clip gains independent hook fields: `hook_track_id`, `hook_visible`, source `hook_start_time/end_time`, normalized `hook_canvas_x/y/width/height`, and `hook_rotation`.
+- **Track allocation:** Placement creation allocates the lowest compatible track in the placement asset type where the source-time intervals do not overlap. Explicit `track_id` values are preserved and conflicting same-type overlaps are rejected. Users can edit track IDs numerically in AssetLibrary.
+- **Hook object:** Hook text is a persistent, independently timed/visible text object associated with a clip. It has its own timeline lane and numeric StyleTab controls. Preview and ASS export consume its source timing and normalized canvas transform. Rotation is emitted in ASS and in the browser transform.
+- **Canvas manipulation:** Active image/footage placements and hook text are selectable on the output canvas. Dragging moves normalized canvas coordinates; bottom-right handles resize widths/heights. Numeric controls remain authoritative and use the same persisted fields. Preview viewport pan/zoom remains separate from object transforms.
+- **Limitations:** There is no general arbitrary text table yet, no caption direct-canvas transform, no alignment/snapping guide system, and no all-edge/all-corner handle set.

@@ -19,6 +19,8 @@ export interface CaptionCue {
   start: number;
   end: number;
   text: string;
+  visible?: boolean;
+  track_id?: number;
 }
 
 export interface TranscriptSegment {
@@ -69,6 +71,15 @@ export interface ClipModel {
   caption_overrides: CaptionOverride;
   hook_enabled: boolean;
   hook_duration: number;
+  hook_track_id?: number;
+  hook_visible?: boolean;
+  hook_start_time?: number;
+  hook_end_time?: number;
+  hook_canvas_x?: number;
+  hook_canvas_y?: number;
+  hook_canvas_width?: number;
+  hook_canvas_height?: number;
+  hook_rotation?: number;
   auto_trim_pauses: boolean;
   pause_threshold: number;
   export_path: string | null;
@@ -125,6 +136,7 @@ export interface AssetPlacementModel {
   canvas_height: number;
   opacity: number;
   enabled: boolean;
+  track_id?: number;
   created_at: string;
   updated_at: string;
 }

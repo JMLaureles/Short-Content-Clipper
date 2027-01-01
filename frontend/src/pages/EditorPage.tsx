@@ -86,6 +86,15 @@ function clipUpdatePayload(clip: ClipModel): Partial<ClipModel> {
     },
     hook_enabled: clip.hook_enabled,
     hook_duration: clip.hook_duration,
+    hook_track_id: clip.hook_track_id,
+    hook_visible: clip.hook_visible,
+    hook_start_time: clip.hook_start_time,
+    hook_end_time: clip.hook_end_time,
+    hook_canvas_x: clip.hook_canvas_x,
+    hook_canvas_y: clip.hook_canvas_y,
+    hook_canvas_width: clip.hook_canvas_width,
+    hook_canvas_height: clip.hook_canvas_height,
+    hook_rotation: clip.hook_rotation,
     auto_trim_pauses: clip.auto_trim_pauses,
     pause_threshold: clip.pause_threshold,
   };
@@ -679,6 +688,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
         canvas_width: 0.3,
         canvas_height: 0.3,
         opacity: 1,
+        track_id: 0,
       });
       setData((prev) =>
         prev ? { ...prev, asset_placements: [...prev.asset_placements, placement] } : prev
@@ -691,7 +701,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
 
   const handlePlacementUpdate = async (
     placementId: string,
-    patch: Partial<Pick<AssetPlacementModel, "start_time" | "end_time" | "asset_start_time" | "volume" | "canvas_x" | "canvas_y" | "canvas_width" | "canvas_height" | "opacity" | "enabled">>
+    patch: Partial<Pick<AssetPlacementModel, "start_time" | "end_time" | "asset_start_time" | "volume" | "canvas_x" | "canvas_y" | "canvas_width" | "canvas_height" | "opacity" | "enabled" | "track_id">>
   ) => {
     try {
       const updated = await api.updateAssetPlacement(projectId, placementId, patch);
@@ -917,6 +927,12 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
               onLoadedMetadata={(d) => {
                 if (d > 0) setVideoDuration(d);
               }}
+              onUpdatePlacement={(placementId, patch) =>
+                void handlePlacementUpdate(placementId, patch)
+              }
+              onUpdateClip={(patch) => {
+                if (activeClip) void commitClipPatch(activeClip.id, patch, 120);
+              }}
             />
           ) : (
             <div className="text-sm text-zinc-500">Video source unavailable.</div>
@@ -1051,6 +1067,32 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
           }
         }}
         onWorkAreaChange={handleWorkAreaChange}
+        captionsEnabled={project.captions_enabled}
+        onToggleCaptions={() => {
+          void api.updateCaptionVisibility(projectId, !project.captions_enabled).then((updated) => {
+            setData((prev) => (prev ? { ...prev, project: updated } : prev));
+          }).catch((e) => setAssetMessage(e instanceof Error ? e.message : "Could not update captions."));
+        }}
+        onDeleteClip={(clipId) => {
+          const clip = data.clips.find((item) => item.id === clipId);
+          if (clip) void handleDeleteClip(clip);
+        }}
+        onDeleteCaptionCues={(cueIds) => {
+          const ids = new Set(cueIds);
+          handleCaptionCuesChange(data.caption_cues.filter((cue) => cue.id === null || !ids.has(cue.id)));
+        }}
+        onDeletePlacement={(placementId) => void handlePlacementDelete(placementId)}
+        onToggleClipEnabled={(clip) => commitClipPatch(clip.id, { enabled: !clip.enabled }, 50)}
+        onTogglePlacementEnabled={(placementId, enabled) =>
+          void handlePlacementUpdate(placementId, { enabled })
+        }
+        onUpdateHook={(clipId, start, end) =>
+          commitClipPatch(
+            clipId,
+            { hook_start_time: start, hook_end_time: end, hook_duration: Math.max(0.5, end - start) },
+            120
+          )
+        }
       />
 
       <ExportModal

@@ -50,6 +50,14 @@ def test_clip_crud_flow():
                 "end_time": 38.0,
                 "caption_template_id": "neon_punch",
                 "caption_overrides": {"word_texts": {"0": "Yo"}, "hidden_word_ids": []},
+                "hook_visible": True,
+                "hook_start_time": 9.0,
+                "hook_end_time": 12.0,
+                "hook_canvas_x": 0.2,
+                "hook_canvas_y": 0.15,
+                "hook_canvas_width": 0.6,
+                "hook_canvas_height": 0.15,
+                "hook_rotation": 5.0,
             },
         )
         assert patch.status_code == 200
@@ -57,6 +65,10 @@ def test_clip_crud_flow():
         assert body["start_time"] == 8.0
         assert body["caption_template_id"] == "neon_punch"
         assert body["caption_overrides"]["word_texts"]["0"] == "Yo"
+        assert body["hook_visible"] is True
+        assert body["hook_start_time"] == 9.0
+        assert body["hook_end_time"] == 12.0
+        assert body["hook_rotation"] == 5.0
 
         detail = client.get(f"/api/projects/{pid}")
         assert detail.status_code == 200
@@ -314,7 +326,7 @@ def test_caption_cues_are_initialized_edited_and_persisted_separately():
         detail = client.get(f"/api/projects/{pid}")
         assert detail.status_code == 200
         assert detail.json()["caption_cues"] == [
-            {"id": 0, "start": 1.0, "end": 2.0, "text": "Original"}
+            {"id": 0, "start": 1.0, "end": 2.0, "text": "Original", "visible": True, "track_id": 0}
         ]
 
         updated = client.put(
@@ -416,6 +428,23 @@ def test_asset_upload_placement_preview_metadata_and_project_scope(tmp_path, mon
         placement = placement_response.json()
         assert placement["asset_type"] == "footage"
         assert placement["asset_url"] == asset["asset_url"]
+        assert placement["track_id"] == 0
+
+        overlapping = client.post(
+            f"/api/projects/{pid}/asset-placements",
+            json={
+                "asset_id": asset["id"],
+                "start_time": 12,
+                "end_time": 14,
+                "asset_start_time": 0,
+                "canvas_x": 0.1,
+                "canvas_y": 0.2,
+                "canvas_width": 0.5,
+                "canvas_height": 0.4,
+            },
+        )
+        assert overlapping.status_code == 200
+        assert overlapping.json()["track_id"] == 1
 
         invalid = client.patch(
             f"/api/projects/{pid}/asset-placements/{placement['id']}",
@@ -433,7 +462,7 @@ def test_asset_upload_placement_preview_metadata_and_project_scope(tmp_path, mon
         detail = client.get(f"/api/projects/{pid}")
         assert detail.status_code == 200
         assert len(detail.json()["assets"]) == 1
-        assert len(detail.json()["asset_placements"]) == 1
+        assert len(detail.json()["asset_placements"]) == 2
 
         deleted = client.delete(f"/api/projects/{pid}/assets/{asset['id']}")
         assert deleted.status_code == 200

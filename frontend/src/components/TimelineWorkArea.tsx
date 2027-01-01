@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, GripHorizontal, Layers, ZoomIn, ZoomOut } from "lucide-react";
+import { ChevronLeft, ChevronRight, Eye, EyeOff, GripHorizontal, Layers, ZoomIn, ZoomOut } from "lucide-react";
 import { LAYER_COLORS, formatTime } from "../constants/defaults";
 import type { AssetPlacementModel, CaptionCue, ClipModel } from "../types";
 
@@ -15,6 +15,14 @@ interface Props {
   onCaptionCuesChange: (cues: CaptionCue[]) => void;
   onWorkAreaStart: (clipId: string) => void;
   onWorkAreaChange: (clipId: string, start: number, end: number, commit: boolean) => void;
+  captionsEnabled: boolean;
+  onToggleCaptions: () => void;
+  onDeleteClip: (clipId: string) => void;
+  onDeleteCaptionCues: (cueIds: Array<number | null>) => void;
+  onDeletePlacement: (placementId: string) => void;
+  onToggleClipEnabled: (clip: ClipModel) => void;
+  onTogglePlacementEnabled: (placementId: string, enabled: boolean) => void;
+  onUpdateHook: (clipId: string, start: number, end: number) => void;
 }
 
 const HEIGHT_STORAGE_KEY = "content_clipper_timeline_height";
@@ -38,6 +46,13 @@ export function TimelineWorkArea({
   onCaptionCuesChange,
   onWorkAreaStart,
   onWorkAreaChange,
+  captionsEnabled,
+  onToggleCaptions,
+  onDeleteClip,
+  onDeleteCaptionCues,
+  onDeletePlacement,
+  onToggleClipEnabled,
+  onUpdateHook,
 }: Props) {
   const trackAreaRef = useRef<HTMLDivElement>(null);
   const trackScrollRef = useRef<HTMLDivElement>(null);
@@ -55,6 +70,10 @@ export function TimelineWorkArea({
   const [isResizing, setIsResizing] = useState(false);
   const [timelineZoom, setTimelineZoom] = useState(1);
   const [viewportWidth, setViewportWidth] = useState(0);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [, setMarquee] = useState<{ startX: number; startTime: number; endTime: number } | null>(null);
+  const [hoverTime, setHoverTime] = useState<number | null>(null);
+  const [draggingPlayhead, setDraggingPlayhead] = useState(false);
 
   useEffect(() => {
     const element = trackScrollRef.current;
@@ -69,6 +88,37 @@ export function TimelineWorkArea({
     window.addEventListener("resize", onWinResize);
     return () => window.removeEventListener("resize", onWinResize);
   }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.matches("input, textarea, select, [role='textbox']"))
+      ) return;
+      if (event.key === "Escape") {
+        setSelectedIds(new Set());
+        return;
+      }
+      if (event.key !== "Delete" && event.key !== "Backspace") return;
+      if (selectedIds.size === 0) return;
+      event.preventDefault();
+      const cueIds: Array<number | null> = [];
+      selectedIds.forEach((id) => {
+        if (id.startsWith("clip:")) onDeleteClip(id.slice(5));
+        if (id.startsWith("caption:")) {
+          const raw = id.slice(8);
+          if (raw) cueIds.push(Number(raw));
+        }
+        if (id.startsWith("placement:")) onDeletePlacement(id.slice(10));
+      });
+      if (cueIds.length) onDeleteCaptionCues(cueIds);
+      setSelectedIds(new Set());
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedIds, onDeleteClip, onDeleteCaptionCues, onDeletePlacement]);
 
   const startResizeDrag = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -134,6 +184,76 @@ export function TimelineWorkArea({
     if (!rect || rect.width <= 0) return 0;
     const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     return ratio * safeDuration;
+  };
+
+  const toggleSelection = (id: string, addToSelection: boolean) => {
+    setSelectedIds((current) => {
+      const next = addToSelection ? new Set(current) : new Set<string>();
+      if (addToSelection && next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const startMarquee = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startTime = clientXToTime(e.clientX);
+    setMarquee({ startX: e.clientX, startTime, endTime: startTime });
+    setSelectedIds(new Set());
+    const onMove = (ev: PointerEvent) => {
+      const endTime = clientXToTime(ev.clientX);
+      setMarquee({ startX: e.clientX, startTime, endTime });
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      setMarquee((current) => {
+        if (!current) return null;
+        const low = Math.min(current.startTime, current.endTime);
+        const high = Math.max(current.startTime, current.endTime);
+        if (high - low < 0.05) return null;
+        setSelectedIds((existing) => {
+          const next = new Set(existing);
+          clips.forEach((clip) => {
+            if (clip.end_time >= low && clip.start_time <= high) next.add(`clip:${clip.id}`);
+          });
+          captionCues.forEach((cue) => {
+            if (cue.end >= low && cue.start <= high && cue.id !== null) next.add(`caption:${cue.id}`);
+          });
+          assetPlacements.forEach((placement) => {
+            if (placement.end_time >= low && placement.start_time <= high) {
+              next.add(`placement:${placement.id}`);
+            }
+          });
+          return next;
+        });
+        return null;
+      });
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const startPlayheadDrag = (e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDraggingPlayhead(true);
+    const move = (ev: PointerEvent) => {
+      const t = clientXToTime(ev.clientX);
+      setHoverTime(t);
+      onSeek(t);
+    };
+    const end = () => {
+      setDraggingPlayhead(false);
+      setHoverTime(null);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
   };
 
   const startHandleDrag = (
@@ -256,6 +376,14 @@ export function TimelineWorkArea({
     (_, index) => index * tickStep
   );
   if (ticks[ticks.length - 1] < safeDuration) ticks.push(safeDuration);
+  const assetTrackIds = (type: "footage" | "image" | "audio") =>
+    Array.from(
+      new Set(
+        assetPlacements
+          .filter((placement) => placement.asset_type === type)
+          .map((placement) => placement.track_id ?? 0)
+      )
+    ).sort((a, b) => a - b);
 
   return (
     <div
@@ -315,6 +443,16 @@ export function TimelineWorkArea({
           >
             Fit
           </button>
+          <input
+            aria-label="Timeline zoom"
+            type="range"
+            min={1}
+            max={8}
+            step={0.05}
+            value={timelineZoom}
+            onChange={(event) => zoomTo(Number(event.target.value))}
+            className="w-24 accent-violet-500"
+          />
           <span className="w-10 text-center font-mono text-zinc-400">
             {Math.round(timelineZoom * 100)}%
           </span>
@@ -413,6 +551,10 @@ export function TimelineWorkArea({
         >
           <div
             onClick={handleRulerClick}
+            onPointerMove={(event) => setHoverTime(clientXToTime(event.clientX))}
+            onPointerLeave={() => {
+              if (!draggingPlayhead) setHoverTime(null);
+            }}
             className="relative h-6 cursor-pointer"
             style={{ width: `${timelineWidth}px` }}
           >
@@ -429,10 +571,17 @@ export function TimelineWorkArea({
               </div>
             ))}
             <div
-              className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-rose-400 z-20"
+              onPointerDown={startPlayheadDrag}
+              className="absolute top-0 bottom-0 w-2 -ml-1 cursor-ew-resize bg-transparent z-30"
               style={{ left: `${timeToPct(currentTime)}%` }}
             >
-              <div className="w-2.5 h-2.5 -ml-[4px] bg-rose-400 rotate-45 -mt-0.5 rounded-[1px]" />
+              <div className="absolute left-[3px] top-0 bottom-0 w-0.5 bg-rose-400" />
+              <div className="w-2.5 h-2.5 -ml-[1px] bg-rose-400 rotate-45 -mt-0.5 rounded-[1px]" />
+              {(hoverTime !== null || draggingPlayhead) && (
+                <div className="absolute top-5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-zinc-950 border border-zinc-700 px-1.5 py-0.5 font-mono text-[9px] text-rose-200">
+                  {formatTime(hoverTime ?? currentTime, true)}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -454,30 +603,65 @@ export function TimelineWorkArea({
                     isActive ? "bg-violet-500/15 text-white" : "text-zinc-400 hover:bg-zinc-900/70"
                   }`}
                 >
+                  <button
+                    type="button"
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onToggleClipEnabled(clip);
+                    }}
+                    className="shrink-0 text-zinc-500 hover:text-zinc-200"
+                    title={clip.enabled ? "Hide clip" : "Show clip"}
+                  >
+                    {clip.enabled ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+                  </button>
                   <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: color }} />
                   <span className="text-[11px] font-medium truncate">Layer {idx + 1}</span>
                 </button>
               );
             })}
             <div className="w-full h-9 px-2.5 flex items-center text-left border-b border-zinc-900 text-cyan-300">
+              <button
+                type="button"
+                onClick={onToggleCaptions}
+                className="mr-1.5 shrink-0 text-zinc-500 hover:text-zinc-200"
+                title={captionsEnabled ? "Hide captions" : "Show captions"}
+              >
+                {captionsEnabled ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+              </button>
               <span className="w-2 h-2 rounded-sm bg-cyan-400 shrink-0" />
               <span className="ml-2 text-[11px] font-medium truncate">Captions</span>
             </div>
-            {(["footage", "image", "audio"] as const).map((type) => (
+            {clips.filter((clip) => clip.hook_text.trim() && clip.hook_enabled && (clip.hook_visible ?? true)).map((clip) => (
               <div
-                key={type}
-                className={`w-full h-8 px-2.5 flex items-center gap-2 border-b border-zinc-900 ${
-                  type === "audio" ? "text-amber-300" : "text-emerald-300"
-                }`}
+                key={`hook-label-${clip.id}`}
+                className="w-full h-8 px-2.5 flex items-center gap-2 border-b border-zinc-900 text-amber-300"
               >
-                <span
-                  className={`h-2 w-2 shrink-0 rounded-sm ${
-                    type === "audio" ? "bg-amber-400" : "bg-emerald-400"
-                  }`}
-                />
-                <span className="text-[11px] font-medium capitalize truncate">{type}</span>
+                <span className="h-2 w-2 rounded-sm bg-amber-400 shrink-0" />
+                <span className="text-[11px] font-medium truncate">Hook · {clip.title}</span>
               </div>
             ))}
+            {(["footage", "image", "audio"] as const).flatMap((type) => {
+              const trackIds = assetTrackIds(type);
+              const displayTrackIds = trackIds.length ? trackIds : [0];
+              return displayTrackIds.map((trackId) => (
+                <div
+                  key={`${type}-${trackId}`}
+                  className={`w-full h-8 px-2.5 flex items-center gap-2 border-b border-zinc-900 ${
+                    type === "audio" ? "text-amber-300" : "text-emerald-300"
+                  }`}
+                >
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-sm ${
+                      type === "audio" ? "bg-amber-400" : "bg-emerald-400"
+                    }`}
+                  />
+                  <span className="text-[11px] font-medium capitalize truncate">
+                    {type} {displayTrackIds.length > 1 ? `· ${trackId + 1}` : ""}
+                  </span>
+                </div>
+              ));
+            })}
           </div>
 
           {/* Interactive Track Bars */}
@@ -488,6 +672,9 @@ export function TimelineWorkArea({
           >
           <div
             ref={trackAreaRef}
+            onPointerDown={(event) => {
+              if (event.target === event.currentTarget) startMarquee(event);
+            }}
             className="relative select-none"
             style={{ width: `${timelineWidth}px` }}
           >
@@ -517,6 +704,7 @@ export function TimelineWorkArea({
                 >
                   <div
                     onPointerDown={(e) => {
+                      toggleSelection(`clip:${clip.id}`, e.shiftKey);
                       if (!isActive) {
                         onSelectClip(clip.id);
                       } else {
@@ -531,7 +719,7 @@ export function TimelineWorkArea({
                     }}
                     className={`absolute top-1 bottom-1 rounded-md border flex items-center overflow-hidden cursor-grab active:cursor-grabbing z-10 ${
                       isActive ? "ring-1 ring-white/40" : "hover:opacity-90"
-                    }`}
+                    } ${selectedIds.has(`clip:${clip.id}`) ? "ring-2 ring-violet-300" : ""}`}
                   >
                     {isActive && (
                       <div
@@ -568,7 +756,10 @@ export function TimelineWorkArea({
                 return (
                   <div
                     key={cue.id ?? `caption-${index}`}
-                    onPointerDown={(event) => startCaptionCueDrag(event, cue, "move")}
+                    onPointerDown={(event) => {
+                      if (cue.id !== null) toggleSelection(`caption:${cue.id}`, event.shiftKey);
+                      startCaptionCueDrag(event, cue, "move");
+                    }}
                     onClick={() => {
                       if (didDragCaptionCueRef.current) {
                         didDragCaptionCueRef.current = false;
@@ -578,7 +769,9 @@ export function TimelineWorkArea({
                     }}
                     title={`${formatTime(cue.start, true)}–${formatTime(cue.end, true)} ${cue.text}`}
                     style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                    className="absolute top-1 bottom-1 flex cursor-grab items-stretch overflow-hidden rounded border border-cyan-500/50 bg-cyan-500/20 text-left text-[9px] text-cyan-100 hover:bg-cyan-500/35 active:cursor-grabbing"
+                    className={`absolute top-1 bottom-1 flex cursor-grab items-stretch overflow-hidden rounded border border-cyan-500/50 bg-cyan-500/20 text-left text-[9px] text-cyan-100 hover:bg-cyan-500/35 active:cursor-grabbing ${
+                      cue.id !== null && selectedIds.has(`caption:${cue.id}`) ? "ring-2 ring-cyan-200" : ""
+                    } ${cue.visible === false ? "opacity-30" : ""}`}
                   >
                     <div
                       onPointerDown={(event) => startCaptionCueDrag(event, cue, "start")}
@@ -596,16 +789,66 @@ export function TimelineWorkArea({
               })}
             </div>
 
-            {(["footage", "image", "audio"] as const).map((type) => (
-              <div
-                key={type}
-                className={`relative h-8 border-b border-zinc-900/80 ${
-                  type === "audio" ? "bg-amber-950/10" : "bg-emerald-950/10"
-                }`}
-              >
-                {assetPlacements
-                  .filter((placement) => placement.asset_type === type)
-                  .map((placement) => {
+            {clips
+              .filter((clip) => clip.hook_text.trim() && clip.hook_enabled && (clip.hook_visible ?? true))
+              .map((clip) => {
+                const start = clip.hook_start_time ?? clip.start_time;
+                const end = clip.hook_end_time ?? Math.min(clip.end_time, start + clip.hook_duration);
+                const leftPct = timeToPct(start);
+                const widthPct = Math.max(0.8, timeToPct(end) - leftPct);
+                return (
+                  <div
+                    key={`hook-${clip.id}`}
+                    className="relative h-8 border-b border-zinc-900/80 bg-amber-950/10"
+                  >
+                    <div
+                      onPointerDown={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        const origX = event.clientX;
+                        const origStart = start;
+                        const origEnd = end;
+                        const width = trackAreaRef.current?.getBoundingClientRect().width || 1;
+                        const move = (ev: PointerEvent) => {
+                          const delta = ((ev.clientX - origX) / width) * safeDuration;
+                          const length = origEnd - origStart;
+                          const nextStart = Math.max(0, Math.min(safeDuration - length, origStart + delta));
+                          onUpdateHook(clip.id, Number(nextStart.toFixed(2)), Number((nextStart + length).toFixed(2)));
+                        };
+                        const up = () => {
+                          window.removeEventListener("pointermove", move);
+                          window.removeEventListener("pointerup", up);
+                        };
+                        window.addEventListener("pointermove", move);
+                        window.addEventListener("pointerup", up);
+                      }}
+                      title={`${clip.hook_text} · ${formatTime(start)}–${formatTime(end)}`}
+                      style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                      className="absolute top-1 bottom-1 cursor-grab truncate rounded border border-amber-500/60 bg-amber-500/25 px-1 text-left text-[9px] text-amber-100"
+                    >
+                      Hook: {clip.hook_text}
+                    </div>
+                  </div>
+                );
+              })}
+
+            {(["footage", "image", "audio"] as const).flatMap((type) => {
+              const trackIds = assetTrackIds(type);
+              const displayTrackIds = trackIds.length ? trackIds : [0];
+              return displayTrackIds.map((trackId) => (
+                <div
+                  key={`${type}-${trackId}`}
+                  className={`relative h-8 border-b border-zinc-900/80 ${
+                    type === "audio" ? "bg-amber-950/10" : "bg-emerald-950/10"
+                  }`}
+                >
+                  {assetPlacements
+                    .filter(
+                      (placement) =>
+                        placement.asset_type === type &&
+                        (placement.track_id ?? 0) === trackId
+                    )
+                    .map((placement) => {
                     const leftPct = timeToPct(placement.start_time);
                     const widthPct = Math.max(
                       0.8,
@@ -615,6 +858,9 @@ export function TimelineWorkArea({
                       <button
                         key={placement.id}
                         type="button"
+                        onPointerDown={(event) =>
+                          toggleSelection(`placement:${placement.id}`, event.shiftKey)
+                        }
                         onClick={() => onSeek(placement.start_time)}
                         title={`${placement.filename} · ${formatTime(placement.start_time)}–${formatTime(placement.end_time)}`}
                         style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
@@ -622,20 +868,45 @@ export function TimelineWorkArea({
                           type === "audio"
                             ? "border-amber-500/60 bg-amber-500/25 text-amber-100"
                             : "border-emerald-500/60 bg-emerald-500/25 text-emerald-100"
-                        } ${placement.enabled ? "" : "opacity-40"}`}
+                        } ${placement.enabled ? "" : "opacity-40"} ${
+                          selectedIds.has(`placement:${placement.id}`) ? "ring-2 ring-emerald-200" : ""
+                        }`}
                       >
                         {placement.filename}
                       </button>
                     );
                   })}
-              </div>
-            ))}
+                  {displayTrackIds.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {}}
+                      className="absolute right-1 top-1 text-zinc-700"
+                      title="Independent placement track"
+                    >
+                      <Eye className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              ));
+            })}
 
             {/* Playhead */}
             <div
-              className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-rose-400 z-20"
+              onPointerDown={startPlayheadDrag}
+              onPointerMove={(event) => setHoverTime(clientXToTime(event.clientX))}
+              onPointerLeave={() => {
+                if (!draggingPlayhead) setHoverTime(null);
+              }}
+              className="absolute top-0 bottom-0 w-2 -ml-1 cursor-ew-resize z-30"
               style={{ left: `${timeToPct(currentTime)}%` }}
-            />
+            >
+              <div className="absolute left-[3px] top-0 bottom-0 w-0.5 bg-rose-400" />
+              {(hoverTime !== null || draggingPlayhead) && (
+                <div className="absolute top-1 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-zinc-950 border border-zinc-700 px-1.5 py-0.5 font-mono text-[9px] text-rose-200">
+                  {formatTime(hoverTime ?? currentTime, true)}
+                </div>
+              )}
+            </div>
           </div>
           </div>
         </div>

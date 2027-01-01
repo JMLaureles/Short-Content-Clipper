@@ -31,6 +31,8 @@ class CaptionCue(BaseModel):
     start: float = Field(ge=0)
     end: float = Field(gt=0)
     text: str = Field(min_length=1, max_length=500)
+    visible: bool = True
+    track_id: int = Field(default=0, ge=0)
 
     @model_validator(mode="after")
     def validate_cue(self) -> "CaptionCue":
@@ -85,6 +87,15 @@ class ClipModel(BaseModel):
     caption_overrides: CaptionOverride = Field(default_factory=CaptionOverride)
     hook_enabled: bool = True
     hook_duration: float = Field(default=3.0, ge=0.5, le=10.0)
+    hook_track_id: int = Field(default=0, ge=0)
+    hook_visible: bool = True
+    hook_start_time: float = Field(default=0.0, ge=0)
+    hook_end_time: float = Field(default=3.0, gt=0)
+    hook_canvas_x: float = Field(default=0.1, ge=0, le=1)
+    hook_canvas_y: float = Field(default=0.12, ge=0, le=1)
+    hook_canvas_width: float = Field(default=0.8, gt=0, le=1)
+    hook_canvas_height: float = Field(default=0.12, gt=0, le=1)
+    hook_rotation: float = Field(default=0.0, ge=-180, le=180)
     auto_trim_pauses: bool = False
     pause_threshold: float = Field(default=0.75, ge=0.3, le=3.0)
     export_path: str | None = None
@@ -156,6 +167,7 @@ class AssetPlacementModel(BaseModel):
     canvas_height: float = Field(default=0.3, gt=0, le=1)
     opacity: float = Field(default=1.0, ge=0, le=1)
     enabled: bool = True
+    track_id: int = Field(default=0, ge=0)
     created_at: str = ""
     updated_at: str = ""
 
@@ -179,6 +191,7 @@ class AssetPlacementCreateRequest(BaseModel):
     canvas_width: float = Field(default=0.3, gt=0, le=1)
     canvas_height: float = Field(default=0.3, gt=0, le=1)
     opacity: float = Field(default=1.0, ge=0, le=1)
+    track_id: int = Field(default=0, ge=0)
 
     @model_validator(mode="after")
     def validate_placement(self) -> "AssetPlacementCreateRequest":
@@ -200,6 +213,7 @@ class AssetPlacementUpdateRequest(BaseModel):
     canvas_height: float | None = Field(default=None, gt=0, le=1)
     opacity: float | None = Field(default=None, ge=0, le=1)
     enabled: bool | None = None
+    track_id: int | None = Field(default=None, ge=0)
 
 
 class ClipCreateRequest(BaseModel):
@@ -227,6 +241,15 @@ class ClipUpdateRequest(BaseModel):
     caption_overrides: CaptionOverride | None = None
     hook_enabled: bool | None = None
     hook_duration: float | None = Field(default=None, ge=0.5, le=10.0)
+    hook_track_id: int | None = Field(default=None, ge=0)
+    hook_visible: bool | None = None
+    hook_start_time: float | None = Field(default=None, ge=0)
+    hook_end_time: float | None = Field(default=None, gt=0)
+    hook_canvas_x: float | None = Field(default=None, ge=0, le=1)
+    hook_canvas_y: float | None = Field(default=None, ge=0, le=1)
+    hook_canvas_width: float | None = Field(default=None, gt=0, le=1)
+    hook_canvas_height: float | None = Field(default=None, gt=0, le=1)
+    hook_rotation: float | None = Field(default=None, ge=-180, le=180)
     auto_trim_pauses: bool | None = None
     pause_threshold: float | None = Field(default=None, ge=0.3, le=3.0)
     score: int | None = Field(default=None, ge=0, le=100)

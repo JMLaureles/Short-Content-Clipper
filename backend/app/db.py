@@ -93,6 +93,8 @@ def init_db() -> None:
                     start_time REAL NOT NULL,
                     end_time REAL NOT NULL,
                     text TEXT NOT NULL,
+                    visible INTEGER NOT NULL DEFAULT 1,
+                    track_id INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY (project_id, cue_id),
                     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
                 );
@@ -121,6 +123,15 @@ def init_db() -> None:
                     caption_overrides_json TEXT NOT NULL DEFAULT '{}',
                     hook_enabled INTEGER NOT NULL DEFAULT 1,
                     hook_duration REAL NOT NULL DEFAULT 3.0,
+                    hook_track_id INTEGER NOT NULL DEFAULT 0,
+                    hook_visible INTEGER NOT NULL DEFAULT 1,
+                    hook_start_time REAL NOT NULL DEFAULT 0,
+                    hook_end_time REAL NOT NULL DEFAULT 3,
+                    hook_canvas_x REAL NOT NULL DEFAULT 0.1,
+                    hook_canvas_y REAL NOT NULL DEFAULT 0.12,
+                    hook_canvas_width REAL NOT NULL DEFAULT 0.8,
+                    hook_canvas_height REAL NOT NULL DEFAULT 0.12,
+                    hook_rotation REAL NOT NULL DEFAULT 0,
                     auto_trim_pauses INTEGER NOT NULL DEFAULT 0,
                     pause_threshold REAL NOT NULL DEFAULT 0.75,
                     export_path TEXT,
@@ -190,6 +201,7 @@ def init_db() -> None:
                     canvas_height REAL NOT NULL DEFAULT 0.3,
                     opacity REAL NOT NULL DEFAULT 1,
                     enabled INTEGER NOT NULL DEFAULT 1,
+                    track_id INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
@@ -213,6 +225,18 @@ def init_db() -> None:
             _ensure_column(conn, "transcripts", "requested_language", "TEXT")
             _ensure_column(conn, "jobs", "cancel_requested", "INTEGER NOT NULL DEFAULT 0")
             _ensure_column(conn, "jobs", "force_retranscribe", "INTEGER NOT NULL DEFAULT 0")
+            _ensure_column(conn, "asset_placements", "track_id", "INTEGER NOT NULL DEFAULT 0")
+            _ensure_column(conn, "caption_cues", "visible", "INTEGER NOT NULL DEFAULT 1")
+            _ensure_column(conn, "caption_cues", "track_id", "INTEGER NOT NULL DEFAULT 0")
+            _ensure_column(conn, "clips", "hook_track_id", "INTEGER NOT NULL DEFAULT 0")
+            _ensure_column(conn, "clips", "hook_visible", "INTEGER NOT NULL DEFAULT 1")
+            _ensure_column(conn, "clips", "hook_start_time", "REAL NOT NULL DEFAULT 0")
+            _ensure_column(conn, "clips", "hook_end_time", "REAL NOT NULL DEFAULT 3")
+            _ensure_column(conn, "clips", "hook_canvas_x", "REAL NOT NULL DEFAULT 0.1")
+            _ensure_column(conn, "clips", "hook_canvas_y", "REAL NOT NULL DEFAULT 0.12")
+            _ensure_column(conn, "clips", "hook_canvas_width", "REAL NOT NULL DEFAULT 0.8")
+            _ensure_column(conn, "clips", "hook_canvas_height", "REAL NOT NULL DEFAULT 0.12")
+            _ensure_column(conn, "clips", "hook_rotation", "REAL NOT NULL DEFAULT 0")
             conn.execute(
                 """
                 UPDATE projects
@@ -222,7 +246,15 @@ def init_db() -> None:
                 WHERE transcription_status = 'pending'
                 """
             )
-            conn.execute("PRAGMA user_version = 5")
+            conn.execute(
+                """
+                UPDATE clips
+                SET hook_start_time = start_time,
+                    hook_end_time = MIN(end_time, start_time + hook_duration)
+                WHERE hook_start_time = 0 OR hook_end_time = 3
+                """
+            )
+            conn.execute("PRAGMA user_version = 6")
             conn.commit()
 
 
@@ -292,6 +324,15 @@ def _row_to_clip(row: sqlite3.Row) -> ClipModel:
         caption_overrides=CaptionOverride(**raw_overrides),
         hook_enabled=bool(row["hook_enabled"]),
         hook_duration=float(row["hook_duration"] or 3.0),
+        hook_track_id=int(row["hook_track_id"] or 0),
+        hook_visible=bool(row["hook_visible"]),
+        hook_start_time=float(row["hook_start_time"] or row["start_time"]),
+        hook_end_time=float(row["hook_end_time"] or min(row["end_time"], row["start_time"] + 3.0)),
+        hook_canvas_x=float(row["hook_canvas_x"] or 0.1),
+        hook_canvas_y=float(row["hook_canvas_y"] or 0.12),
+        hook_canvas_width=float(row["hook_canvas_width"] or 0.8),
+        hook_canvas_height=float(row["hook_canvas_height"] or 0.12),
+        hook_rotation=float(row["hook_rotation"] or 0.0),
         auto_trim_pauses=bool(row["auto_trim_pauses"]),
         pause_threshold=float(row["pause_threshold"] or 0.75),
         export_path=row["export_path"],
@@ -375,6 +416,7 @@ def _row_to_asset_placement(row: sqlite3.Row) -> AssetPlacementModel:
         canvas_height=float(row["canvas_height"]),
         opacity=float(row["opacity"]),
         enabled=bool(row["enabled"]),
+        track_id=int(row["track_id"] or 0),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )
@@ -594,18 +636,44 @@ def create_asset_placement(
     with _lock:
         with _connect() as conn:
             asset = conn.execute(
-                "SELECT id FROM project_assets WHERE id = ? AND project_id = ?",
+                "SELECT id, asset_type FROM project_assets WHERE id = ? AND project_id = ?",
                 (asset_id, project_id),
             ).fetchone()
             if asset is None:
                 raise ValueError("Asset does not belong to this project.")
+            track_id = int(data.get("track_id", 0))
+            occupied = conn.execute(
+                """
+                SELECT p.track_id, p.start_time, p.end_time
+                FROM asset_placements p
+                JOIN project_assets a ON a.id = p.asset_id
+                WHERE p.project_id = ? AND a.asset_type = ?
+                """,
+                (project_id, asset["asset_type"]),
+            ).fetchall()
+            if track_id == 0:
+                track_id = 0
+                while any(
+                    int(row["track_id"]) == track_id
+                    and float(row["start_time"]) < float(data["end_time"])
+                    and float(row["end_time"]) > float(data["start_time"])
+                    for row in occupied
+                ):
+                    track_id += 1
+            elif any(
+                int(row["track_id"]) == track_id
+                and float(row["start_time"]) < float(data["end_time"])
+                and float(row["end_time"]) > float(data["start_time"])
+                for row in occupied
+            ):
+                raise ValueError("Placement overlaps another item on the requested track.")
             conn.execute(
                 """
                 INSERT INTO asset_placements (
                     id, project_id, asset_id, start_time, end_time, asset_start_time,
                     volume, canvas_x, canvas_y, canvas_width, canvas_height, opacity,
-                    enabled, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                    enabled, track_id, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
                 """,
                 (
                     placement_id,
@@ -620,6 +688,7 @@ def create_asset_placement(
                     data.get("canvas_width", 0.3),
                     data.get("canvas_height", 0.3),
                     data.get("opacity", 1.0),
+                    track_id,
                     now,
                     now,
                 ),
@@ -645,6 +714,7 @@ def update_asset_placement(
         "canvas_height",
         "opacity",
         "enabled",
+        "track_id",
     }
     mapped = {key: value for key, value in fields.items() if key in allowed}
     if not mapped:
@@ -656,6 +726,30 @@ def update_asset_placement(
     values = list(mapped.values()) + [placement_id, project_id]
     with _lock:
         with _connect() as conn:
+            existing = conn.execute(
+                """
+                SELECT p.*, a.asset_type
+                FROM asset_placements p
+                JOIN project_assets a ON a.id = p.asset_id
+                WHERE p.id = ? AND p.project_id = ?
+                """,
+                (placement_id, project_id),
+            ).fetchone()
+            if existing and {"track_id", "start_time", "end_time"} & set(mapped):
+                start = float(mapped.get("start_time", existing["start_time"]))
+                end = float(mapped.get("end_time", existing["end_time"]))
+                track = int(mapped.get("track_id", existing["track_id"]))
+                conflicts = conn.execute(
+                    """
+                    SELECT p.id, p.start_time, p.end_time
+                    FROM asset_placements p
+                    JOIN project_assets a ON a.id = p.asset_id
+                    WHERE p.project_id = ? AND p.id != ? AND p.track_id = ? AND a.asset_type = ?
+                    """,
+                    (project_id, placement_id, track, existing["asset_type"]),
+                ).fetchall()
+                if any(float(row["start_time"]) < end and float(row["end_time"]) > start for row in conflicts):
+                    raise ValueError("Placement overlaps another item on the same track.")
             conn.execute(
                 f"UPDATE asset_placements SET {columns} WHERE id = ? AND project_id = ?",
                 values,
@@ -737,7 +831,7 @@ def list_caption_cues(project_id: str) -> list[CaptionCue]:
     with _lock:
         with _connect() as conn:
             rows = conn.execute(
-                "SELECT cue_id, start_time, end_time, text FROM caption_cues "
+                "SELECT cue_id, start_time, end_time, text, visible, track_id FROM caption_cues "
                 "WHERE project_id = ? ORDER BY position, cue_id",
                 (project_id,),
             ).fetchall()
@@ -747,6 +841,8 @@ def list_caption_cues(project_id: str) -> list[CaptionCue]:
                     start=float(row["start_time"]),
                     end=float(row["end_time"]),
                     text=row["text"],
+                    visible=bool(row["visible"]),
+                    track_id=int(row["track_id"] or 0),
                 )
                 for row in rows
             ]
@@ -781,10 +877,19 @@ def ensure_caption_cues(
                 conn.execute(
                     """
                     INSERT INTO caption_cues (
-                        project_id, cue_id, position, start_time, end_time, text
-                    ) VALUES (?, ?, ?, ?, ?, ?)
+                        project_id, cue_id, position, start_time, end_time, text, visible, track_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (project_id, cue_id, position, cue.start, cue.end, cue.text.strip()),
+                    (
+                        project_id,
+                        cue_id,
+                        position,
+                        cue.start,
+                        cue.end,
+                        cue.text.strip(),
+                        1 if cue.visible else 0,
+                        cue.track_id,
+                    ),
                 )
             conn.commit()
     return list_caption_cues(project_id)
@@ -869,10 +974,19 @@ def replace_caption_cues(project_id: str, cues: list[CaptionCue]) -> list[Captio
                 conn.execute(
                     """
                     INSERT INTO caption_cues (
-                        project_id, cue_id, position, start_time, end_time, text
-                    ) VALUES (?, ?, ?, ?, ?, ?)
+                        project_id, cue_id, position, start_time, end_time, text, visible, track_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (project_id, cue_id, position, cue.start, cue.end, cue.text.strip()),
+                    (
+                        project_id,
+                        cue_id,
+                        position,
+                        cue.start,
+                        cue.end,
+                        cue.text.strip(),
+                        1 if cue.visible else 0,
+                        cue.track_id,
+                    ),
                 )
             conn.execute(
                 "UPDATE caption_tracks SET next_cue_id = ? WHERE project_id = ?",
@@ -897,8 +1011,10 @@ def _replace_project_clips(
                 id, project_id, layer_index, title, hook_text, reason, score,
                 segments_json, start_time, end_time, enabled, crop_mode, crop_x,
                 caption_template_id, caption_overrides_json, hook_enabled,
-                hook_duration, auto_trim_pauses, pause_threshold, export_path, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                hook_duration, hook_track_id, hook_visible, hook_start_time, hook_end_time,
+                hook_canvas_x, hook_canvas_y, hook_canvas_width, hook_canvas_height,
+                hook_rotation, auto_trim_pauses, pause_threshold, export_path, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 c["id"],
@@ -918,6 +1034,15 @@ def _replace_project_clips(
                 json.dumps(c.get("caption_overrides", {})),
                 1 if c.get("hook_enabled", True) else 0,
                 float(c.get("hook_duration", 3.0)),
+                int(c.get("hook_track_id", 0)),
+                1 if c.get("hook_visible", True) else 0,
+                float(c.get("hook_start_time", c["start_time"])),
+                float(c.get("hook_end_time", min(c["end_time"], c["start_time"] + c.get("hook_duration", 3.0)))),
+                float(c.get("hook_canvas_x", 0.1)),
+                float(c.get("hook_canvas_y", 0.12)),
+                float(c.get("hook_canvas_width", 0.8)),
+                float(c.get("hook_canvas_height", 0.12)),
+                float(c.get("hook_rotation", 0.0)),
                 1 if c.get("auto_trim_pauses", False) else 0,
                 float(c.get("pause_threshold", 0.75)),
                 c.get("export_path"),
@@ -938,7 +1063,22 @@ def replace_project_clips(project_id: str, clips: list[dict[str, Any]]) -> list[
 def _canonical_clip_state(clips: list[ClipModel]) -> str:
     state = []
     for clip in clips:
-        item = clip.model_dump(exclude={"updated_at", "export_path", "export_url"})
+        item = clip.model_dump(
+            exclude={
+                "updated_at",
+                "export_path",
+                "export_url",
+                "hook_track_id",
+                "hook_visible",
+                "hook_start_time",
+                "hook_end_time",
+                "hook_canvas_x",
+                "hook_canvas_y",
+                "hook_canvas_width",
+                "hook_canvas_height",
+                "hook_rotation",
+            }
+        )
         if not item["segments"]:
             item["segments"] = [{"start": item["start_time"], "end": item["end_time"]}]
         state.append(item)

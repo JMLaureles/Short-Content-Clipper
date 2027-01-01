@@ -160,7 +160,10 @@ async def update_project_asset_placement(
     if not asset:
         raise HTTPException(status_code=404, detail="Asset not found.")
     _validate_placement(merged, project.duration, asset)
-    updated = db.update_asset_placement(project_id, placement_id, **changes)
+    try:
+        updated = db.update_asset_placement(project_id, placement_id, **changes)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not updated:
         raise HTTPException(status_code=404, detail="Asset placement not found.")
     return updated

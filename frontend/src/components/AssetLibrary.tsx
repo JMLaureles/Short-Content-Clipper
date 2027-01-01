@@ -15,7 +15,7 @@ interface Props {
   onPlace: (asset: ProjectAssetModel) => void;
   onUpdatePlacement: (
     placementId: string,
-    patch: Partial<Pick<AssetPlacementModel, "start_time" | "end_time" | "asset_start_time" | "volume" | "canvas_x" | "canvas_y" | "canvas_width" | "canvas_height" | "opacity" | "enabled">>
+    patch: Partial<Pick<AssetPlacementModel, "start_time" | "end_time" | "asset_start_time" | "volume" | "canvas_x" | "canvas_y" | "canvas_width" | "canvas_height" | "opacity" | "enabled" | "track_id">>
   ) => void;
   onDeletePlacement: (placementId: string) => void;
 }
@@ -156,6 +156,22 @@ export function AssetLibrary({
                   </button>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-1 text-[10px] text-zinc-500">
+                    Track
+                    <input
+                      type="number"
+                      step="1"
+                      min="0"
+                      defaultValue={placement.track_id ?? 0}
+                      className={fieldClass}
+                      onBlur={(event) => {
+                        const value = Math.max(0, Math.floor(Number(event.target.value)));
+                        if (Number.isFinite(value) && value !== (placement.track_id ?? 0)) {
+                          onUpdatePlacement(placement.id, { track_id: value });
+                        }
+                      }}
+                    />
+                  </label>
                   {(["start_time", "end_time"] as const).map((field) => (
                     <label key={field} className="space-y-1 text-[10px] text-zinc-500">
                       {field === "start_time" ? "Timeline in" : "Timeline out"}

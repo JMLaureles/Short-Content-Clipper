@@ -109,3 +109,19 @@ Updated: 2027-01-01
 - **Files changed:** `frontend/src/components/CaptionsTab.tsx`, `frontend/src/pages/HomePage.tsx`, `backend/app/services/assets.py`, `backend/tests/test_api.py`, `V2_PROGRESS.md`, and `V2_ARCHITECTURE.md`.
 - **Tests executed and actual results:** Focused prompt-asset API tests — **2 passed**. Full backend suite — **43 passed**. Frontend type-check — passed. Production build — passed. `git diff --check` — passed. Generated `frontend/tsconfig.tsbuildinfo` was restored after the build.
 - **Known limitations:** Phase A does not add visual AI analysis or asset browser dragging to the canvas; those are later phases. Caption controls are layout-fixed, but no automated browser screenshot test is configured.
+
+## v2.1 Phase B — Timeline Interaction Foundation
+
+- **Status:** Completed
+- **Completed tasks:** Added timeline item selection in clips, captions, and placements; Shift-click toggles selection, marquee selection selects intersecting items, Delete/Backspace removes selected items, and Escape clears selection. Added draggable/synchronized playhead with hover/drag time label, continuous zoom slider with existing Fit/zoom controls, and per-clip caption/placement visibility controls.
+- **Remaining tasks:** None for Phase B core acceptance. Automated pointer interaction is not configured.
+- **Tests executed and actual results:** Full backend suite — **43 passed**. Frontend type-check and production build — **passed**. `git diff --check` — **passed**.
+
+## v2.1 Phase C — Unified Layers and Editing Canvas
+
+- **Status:** Completed
+- **Completed tasks:** Added schema-v6 independent track IDs for asset placements and captions, automatic non-overlapping track allocation for new placements, explicit track assignment in AssetLibrary, and overlap rejection for same-track placement updates. Added independent persisted hook text timing, visibility, track ID, normalized canvas position/size, and rotation. Added direct drag/resize manipulation for active image and footage placements and hook text in the output canvas. Added numeric hook and track controls; hook export is remapped through source segments and canvas transform/rotation.
+- **Remaining tasks:** Direct selection/resize for caption objects and a general arbitrary text-object table are deferred to later v2.1 work. No alignment/snapping-guide system or all-corner edge handles are claimed.
+- **Files changed:** `backend/app/db.py`, `backend/app/models.py`, `backend/app/api/assets.py`, `backend/app/api/projects.py`, `backend/app/services/captions.py`, `backend/tests/test_api.py`, `backend/tests/test_db_migrations.py`, `frontend/src/api.ts`, `frontend/src/types.ts`, `frontend/src/components/AssetLibrary.tsx`, `frontend/src/components/StyleTab.tsx`, `frontend/src/components/TimelineWorkArea.tsx`, `frontend/src/components/VideoPreview916.tsx`, and `frontend/src/pages/EditorPage.tsx`.
+- **Tests executed and actual results:** Full backend suite — **43 passed**, including overlapping placement track allocation and independent hook metadata API coverage. Frontend type-check — **passed**. Production build — **passed**. `git diff --check` — **passed**. Generated build metadata was restored.
+- **Known limitations:** Marquee selection is time-range based and does not draw a visible pixel rectangle; item selection is functional but drag selection visual feedback can be added later. Asset and hook objects have direct move and bottom-right resize handles; captions and arbitrary text do not yet have a general direct-manipulation layer.

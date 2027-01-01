@@ -31,6 +31,11 @@ interface Props {
   onRestartClip: () => void;
   onTimeUpdate: (t: number) => void;
   onLoadedMetadata: (duration: number) => void;
+  onUpdatePlacement?: (
+    placementId: string,
+    patch: Partial<Pick<AssetPlacementModel, "canvas_x" | "canvas_y" | "canvas_width" | "canvas_height">>
+  ) => void;
+  onUpdateClip?: (patch: Partial<ClipModel>) => void;
 }
 
 interface DisplayWord {
@@ -110,6 +115,8 @@ export function VideoPreview916({
   onRestartClip,
   onTimeUpdate,
   onLoadedMetadata,
+  onUpdatePlacement,
+  onUpdateClip,
 }: Props) {
   const template = getCaptionTemplate(clip?.caption_template_id ?? "hormozi_pop");
   const [zoom, setZoom] = useState(1);
@@ -123,6 +130,7 @@ export function VideoPreview916({
   const outputCanvasRef = useRef<HTMLDivElement>(null);
   const assetVideoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const assetAudioRefs = useRef<Record<string, HTMLAudioElement | null>>({});
+  const [selectedCanvasId, setSelectedCanvasId] = useState<string | null>(null);
 
   useEffect(() => {
     const previewArea = previewAreaRef.current;
@@ -320,9 +328,10 @@ export function VideoPreview916({
   const showHook =
     !!clip &&
     clip.hook_enabled &&
+    clip.hook_visible &&
     clip.hook_text.trim().length > 0 &&
-    currentTime >= clip.start_time &&
-    currentTime <= clip.start_time + clip.hook_duration;
+    currentTime >= (clip.hook_start_time ?? clip.start_time) &&
+    currentTime <= (clip.hook_end_time ?? clip.start_time + clip.hook_duration);
   const activeAssetPlacements = assetPlacements.filter(
     (placement) =>
       placement.enabled &&
@@ -342,6 +351,94 @@ export function VideoPreview916({
       v.play().catch(() => {});
     }
     onTimeUpdate(v.currentTime);
+  };
+
+  const startCanvasObjectDrag = (
+    event: React.PointerEvent,
+    placement: AssetPlacementModel,
+    resize = false
+  ) => {
+    if (!onUpdatePlacement) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setSelectedCanvasId(`placement:${placement.id}`);
+    const canvas = outputCanvasRef.current?.getBoundingClientRect();
+    if (!canvas) return;
+    const originX = event.clientX;
+    const originY = event.clientY;
+    const origin = {
+      x: placement.canvas_x,
+      y: placement.canvas_y,
+      w: placement.canvas_width,
+      h: placement.canvas_height,
+    };
+    const move = (ev: PointerEvent) => {
+      if (resize) {
+        const nextWidth = Math.max(0.05, Math.min(1 - origin.x, origin.w + (ev.clientX - originX) / canvas.width));
+        const nextHeight = Math.max(0.05, Math.min(1 - origin.y, origin.h + (ev.clientY - originY) / canvas.height));
+        onUpdatePlacement(placement.id, {
+          canvas_width: Number(nextWidth.toFixed(4)),
+          canvas_height: Number(nextHeight.toFixed(4)),
+        });
+      } else {
+        const nextX = Math.max(0, Math.min(1 - origin.w, origin.x + (ev.clientX - originX) / canvas.width));
+        const nextY = Math.max(0, Math.min(1 - origin.h, origin.y + (ev.clientY - originY) / canvas.height));
+        onUpdatePlacement(placement.id, {
+          canvas_x: Number(nextX.toFixed(4)),
+          canvas_y: Number(nextY.toFixed(4)),
+        });
+      }
+    };
+    const end = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  };
+
+  const startHookDrag = (event: React.PointerEvent, resize = false) => {
+    if (!clip || !onUpdateClip) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setSelectedCanvasId(`hook:${clip.id}`);
+    const canvas = outputCanvasRef.current?.getBoundingClientRect();
+    if (!canvas) return;
+    const originX = event.clientX;
+    const originY = event.clientY;
+    const origin = {
+      x: clip.hook_canvas_x ?? 0.1,
+      y: clip.hook_canvas_y ?? 0.12,
+      w: clip.hook_canvas_width ?? 0.8,
+      h: clip.hook_canvas_height ?? 0.12,
+    };
+    const move = (ev: PointerEvent) => {
+      if (resize) {
+        const nextWidth = Math.max(0.05, Math.min(1 - origin.x, origin.w + (ev.clientX - originX) / canvas.width));
+        const nextHeight = Math.max(0.05, Math.min(1 - origin.y, origin.h + (ev.clientY - originY) / canvas.height));
+        onUpdateClip({
+          hook_canvas_width: Number(nextWidth.toFixed(4)),
+          hook_canvas_height: Number(nextHeight.toFixed(4)),
+        });
+      } else {
+        const nextX = Math.max(0, Math.min(1 - origin.w, origin.x + (ev.clientX - originX) / canvas.width));
+        const nextY = Math.max(0, Math.min(1 - origin.h, origin.y + (ev.clientY - originY) / canvas.height));
+        onUpdateClip({
+          hook_canvas_x: Number(nextX.toFixed(4)),
+          hook_canvas_y: Number(nextY.toFixed(4)),
+        });
+      }
+    };
+    const end = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
   };
 
   return (
@@ -401,11 +498,12 @@ export function VideoPreview916({
 
         {activeAssetPlacements.map((placement) =>
           placement.asset_type === "image" ? (
-            <img
+            <div
               key={placement.id}
-              src={placement.asset_url}
-              alt={placement.filename}
-              className="pointer-events-none absolute z-[15] object-contain"
+              onPointerDown={(event) => startCanvasObjectDrag(event, placement)}
+              className={`absolute z-[15] cursor-move ${
+                selectedCanvasId === `placement:${placement.id}` ? "ring-2 ring-violet-300" : ""
+              }`}
               style={{
                 left: `${placement.canvas_x * 100}%`,
                 top: `${placement.canvas_y * 100}%`,
@@ -413,18 +511,27 @@ export function VideoPreview916({
                 height: `${placement.canvas_height * 100}%`,
                 opacity: placement.opacity,
               }}
-            />
+            >
+              <img
+                src={placement.asset_url}
+                alt={placement.filename}
+                draggable={false}
+                className="pointer-events-none h-full w-full object-contain"
+              />
+              {selectedCanvasId === `placement:${placement.id}` && (
+                <div
+                  onPointerDown={(event) => startCanvasObjectDrag(event, placement, true)}
+                  className="absolute -right-1.5 -bottom-1.5 h-3 w-3 rounded-sm border border-white bg-violet-500 cursor-nwse-resize"
+                />
+              )}
+            </div>
           ) : placement.asset_type === "footage" ? (
-            <video
+            <div
               key={placement.id}
-              ref={(node) => {
-                assetVideoRefs.current[placement.id] = node;
-              }}
-              src={placement.asset_url}
-              muted
-              playsInline
-              preload="auto"
-              className="pointer-events-none absolute z-[15] object-contain"
+              onPointerDown={(event) => startCanvasObjectDrag(event, placement)}
+              className={`absolute z-[15] cursor-move ${
+                selectedCanvasId === `placement:${placement.id}` ? "ring-2 ring-violet-300" : ""
+              }`}
               style={{
                 left: `${placement.canvas_x * 100}%`,
                 top: `${placement.canvas_y * 100}%`,
@@ -432,7 +539,24 @@ export function VideoPreview916({
                 height: `${placement.canvas_height * 100}%`,
                 opacity: placement.opacity,
               }}
-            />
+            >
+              <video
+                ref={(node) => {
+                  assetVideoRefs.current[placement.id] = node;
+                }}
+                src={placement.asset_url}
+                muted
+                playsInline
+                preload="auto"
+                className="pointer-events-none h-full w-full object-contain"
+              />
+              {selectedCanvasId === `placement:${placement.id}` && (
+                <div
+                  onPointerDown={(event) => startCanvasObjectDrag(event, placement, true)}
+                  className="absolute -right-1.5 -bottom-1.5 h-3 w-3 rounded-sm border border-white bg-violet-500 cursor-nwse-resize"
+                />
+              )}
+            </div>
           ) : (
             <audio
               key={placement.id}
@@ -457,15 +581,31 @@ export function VideoPreview916({
 
         {/* Hook Text Overlay */}
         {showHook && clip && (
-          <div className="pointer-events-none absolute inset-x-4 top-[11%] z-30 flex justify-center">
-            <div className="rounded-lg bg-black/80 px-3 py-1.5 text-center shadow-xl border border-white/10">
+          <div
+            onPointerDown={(event) => startHookDrag(event)}
+            className={`absolute z-30 flex cursor-move justify-center rounded-lg bg-black/80 px-3 py-1.5 text-center shadow-xl border border-white/10 ${
+              selectedCanvasId === `hook:${clip.id}` ? "ring-2 ring-amber-300" : ""
+            }`}
+            style={{
+              left: `${(clip.hook_canvas_x ?? 0.1) * 100}%`,
+              top: `${(clip.hook_canvas_y ?? 0.12) * 100}%`,
+              width: `${(clip.hook_canvas_width ?? 0.8) * 100}%`,
+              height: `${(clip.hook_canvas_height ?? 0.12) * 100}%`,
+              transform: `rotate(${clip.hook_rotation ?? 0}deg)`,
+            }}
+          >
               <span
-                className="text-sm font-black tracking-tight text-white leading-snug"
+                className="m-auto text-sm font-black tracking-tight text-white leading-snug"
                 style={{ fontFamily: '"Arial Black", Impact, sans-serif' }}
               >
                 {clip.hook_text}
               </span>
-            </div>
+            {selectedCanvasId === `hook:${clip.id}` && (
+              <div
+                onPointerDown={(event) => startHookDrag(event, true)}
+                className="absolute -right-1.5 -bottom-1.5 h-3 w-3 rounded-sm border border-white bg-amber-500 cursor-nwse-resize"
+              />
+            )}
           </div>
         )}
 

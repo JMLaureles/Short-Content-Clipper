@@ -349,7 +349,7 @@ def generate_ass_subtitles(
         # Hook banner style rendered cleanly in top safe zone without Windows drawtext escaping issues
         (
             f"Style: Hook,Arial Black,{max(1, round(58 * scale))},&H00FFFFFF,&H00FFFFFF,&H00000000,&H66000000,"
-            f"-1,0,0,0,100,100,0,0,3,{18 * scale:.1f},0,8,{margin_x},{margin_x},{round(220 * scale)},1"
+            f"-1,0,0,0,100,100,0,0,3,{18 * scale:.1f},0,5,{margin_x},{margin_x},{margin_v},1"
         ),
         "",
         "[Events]",
@@ -357,16 +357,31 @@ def generate_ass_subtitles(
     ]
 
     # Optional opening hook text overlay (explicitly wrapped since WrapStyle: 2)
-    if clip.hook_enabled and clip.hook_text.strip():
-        hook_end = min(total_duration if total_duration > 0 else clip.hook_duration, clip.hook_duration)
+    if clip.hook_enabled and clip.hook_visible and clip.hook_text.strip():
         wrapped_hook = r"\N".join(
             escape_ass_text(line)
             for line in textwrap.wrap(clip.hook_text.strip(), width=26)
         )
-        lines.append(
-            f"Dialogue: 2,{format_ass_time(0.0)},{format_ass_time(hook_end)},Hook,,0,0,0,,"
-            f"{{\\fad(120,250)}}{wrapped_hook}"
+        hook_start = clip.hook_start_time if clip.hook_start_time > 0 else clip.start_time
+        hook_end = clip.hook_end_time if clip.hook_end_time > hook_start else min(
+            clip.end_time,
+            hook_start + clip.hook_duration,
         )
+        output_offset = 0.0
+        for segment in segs:
+            intersection_start = max(hook_start, segment.start)
+            intersection_end = min(hook_end, segment.end)
+            if intersection_end > intersection_start:
+                remapped_start = output_offset + (intersection_start - segment.start)
+                remapped_end = output_offset + (intersection_end - segment.start)
+                lines.append(
+                    f"Dialogue: 2,{format_ass_time(remapped_start)},{format_ass_time(remapped_end)},Hook,,0,0,0,,"
+                    f"{{\\fad(120,250)\\pos("
+                    f"{((clip.hook_canvas_x + clip.hook_canvas_width / 2) * output_width):.1f},"
+                    f"{((clip.hook_canvas_y + clip.hook_canvas_height / 2) * output_height):.1f}"
+                    f")\\frz({clip.hook_rotation:.1f})}}{wrapped_hook}"
+                )
+            output_offset += segment.end - segment.start
 
     # Word-by-word active-highlighted caption events (strictly non-overlapping, fixed line layout)
     groups = group_words_into_lines(remapped, words_per_line=words_per_line)

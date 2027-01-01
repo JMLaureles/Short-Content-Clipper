@@ -160,6 +160,12 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ output_width, output_height }),
     }),
+  updateCaptionVisibility: (projectId: string, captionsEnabled: boolean) =>
+    request<ProjectModel>(`/api/projects/${projectId}/caption-visibility`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ captions_enabled: captionsEnabled }),
+    }),
 
   uploadProjectAssets: (projectId: string, files: File[]) => {
     const form = new FormData();
@@ -195,7 +201,7 @@ export const api = {
   updateAssetPlacement: (
     projectId: string,
     placementId: string,
-    payload: Partial<Pick<AssetPlacementModel, "start_time" | "end_time" | "asset_start_time" | "volume" | "canvas_x" | "canvas_y" | "canvas_width" | "canvas_height" | "opacity" | "enabled">>
+    payload: Partial<Pick<AssetPlacementModel, "start_time" | "end_time" | "asset_start_time" | "volume" | "canvas_x" | "canvas_y" | "canvas_width" | "canvas_height" | "opacity" | "enabled" | "track_id">>
   ) =>
     request<AssetPlacementModel>(
       `/api/projects/${projectId}/asset-placements/${placementId}`,

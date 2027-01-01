@@ -88,6 +88,19 @@ export function StyleTab({ clip, onPatch }: Props) {
               }`}
             />
           </button>
+          <button
+            onClick={() => onPatch({ hook_visible: !(clip.hook_visible ?? true) })}
+            className={`w-10 h-5 rounded-full transition relative ${
+              (clip.hook_visible ?? true) ? "bg-cyan-600" : "bg-zinc-700"
+            }`}
+            title="Hook preview visibility"
+          >
+            <span
+              className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-all ${
+                (clip.hook_visible ?? true) ? "left-5.5" : "left-0.5"
+              }`}
+            />
+          </button>
         </div>
 
         <input
@@ -111,6 +124,65 @@ export function StyleTab({ clip, onPatch }: Props) {
             onChange={(e) => onPatch({ hook_duration: parseFloat(e.target.value) })}
             className="w-full"
           />
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="space-y-1 text-[10px] text-zinc-500">
+            Start
+            <input
+              type="number"
+              min={clip.start_time}
+              max={clip.end_time}
+              step={0.1}
+              value={Number((clip.hook_start_time ?? clip.start_time).toFixed(2))}
+              onChange={(event) => onPatch({ hook_start_time: Number(event.target.value) })}
+              className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200"
+            />
+          </label>
+          <label className="space-y-1 text-[10px] text-zinc-500">
+            End
+            <input
+              type="number"
+              min={clip.start_time}
+              max={clip.end_time}
+              step={0.1}
+              value={Number((clip.hook_end_time ?? Math.min(clip.end_time, clip.start_time + clip.hook_duration)).toFixed(2))}
+              onChange={(event) => onPatch({ hook_end_time: Number(event.target.value) })}
+              className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200"
+            />
+          </label>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          {([
+            ["hook_canvas_x", "X"],
+            ["hook_canvas_y", "Y"],
+            ["hook_canvas_width", "Width"],
+            ["hook_canvas_height", "Height"],
+          ] as const).map(([field, label]) => (
+            <label key={field} className="space-y-1 text-[10px] text-zinc-500">
+              {label}
+              <input
+                type="number"
+                min={0}
+                max={1}
+                step={0.01}
+                value={clip[field] ?? (field === "hook_canvas_x" ? 0.1 : field === "hook_canvas_y" ? 0.12 : field === "hook_canvas_width" ? 0.8 : 0.12)}
+                onChange={(event) => onPatch({ [field]: Number(event.target.value) } as Partial<ClipModel>)}
+                className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200"
+              />
+            </label>
+          ))}
+          <label className="space-y-1 text-[10px] text-zinc-500">
+            Rotation
+            <input
+              type="number"
+              min={-180}
+              max={180}
+              step={1}
+              value={clip.hook_rotation ?? 0}
+              onChange={(event) => onPatch({ hook_rotation: Number(event.target.value) })}
+              className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200"
+            />
+          </label>
         </div>
       </div>
 

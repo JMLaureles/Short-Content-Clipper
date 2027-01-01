@@ -84,7 +84,7 @@ def test_v1_migration_is_idempotent_and_preserves_rows(tmp_path, monkeypatch):
     assert job is not None and job.cancel_requested is False
 
     with sqlite3.connect(config.settings.db_path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
         assert conn.execute("SELECT COUNT(*) FROM projects").fetchone()[0] == 1
         assert conn.execute("SELECT COUNT(*) FROM transcripts").fetchone()[0] == 1
         assert conn.execute("SELECT COUNT(*) FROM clips").fetchone()[0] == 1

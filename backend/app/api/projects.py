@@ -393,6 +393,18 @@ async def update_output_dimensions(
     return project
 
 
+@router.patch("/{project_id}/caption-visibility", response_model=ProjectModel)
+async def update_caption_visibility(project_id: str, payload: dict[str, bool]) -> ProjectModel:
+    if "captions_enabled" not in payload:
+        raise HTTPException(status_code=422, detail="captions_enabled is required.")
+    if not db.get_project(project_id):
+        raise HTTPException(status_code=404, detail="Project not found.")
+    project = db.update_project(project_id, captions_enabled=bool(payload["captions_enabled"]))
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    return project
+
+
 @router.get("/{project_id}/video")
 async def stream_project_video(project_id: str):
     project = db.get_project(project_id)
