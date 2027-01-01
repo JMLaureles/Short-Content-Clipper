@@ -514,3 +514,48 @@ def test_youtube_initial_assets_use_multipart_creation_route(tmp_path, monkeypat
         assert detail.json()["assets"][0]["asset_type"] == "footage"
     finally:
         client.delete(f"/api/projects/{project_id}")
+
+
+def test_initial_asset_upload_accepts_realistic_image_and_preserves_probe_suffix(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(config, "STORAGE_DIR", tmp_path / "phase-a-image-storage")
+    db.init_db()
+    async def no_op_pipeline(_project_id, _job_id):
+        return None
+
+    monkeypatch.setattr(projects_api, "run_processing_pipeline", no_op_pipeline)
+    observed = {}
+
+    def image_probe(path):
+        observed["suffix"] = path.suffix
+        assert path.name.endswith(".uploading.png")
+        return {
+            "duration": 0.0,
+            "width": 640,
+            "height": 360,
+            "fps": 30.0,
+            "has_audio": False,
+        }
+
+    monkeypatch.setattr(assets_service, "probe_media", image_probe)
+    response = client.post(
+        "/api/projects/upload",
+        data={"prompt": "Make a short"},
+        files=[
+            ("file", ("primary.mp4", b"source", "video/mp4")),
+            ("supplemental_files", ("overlay.png", b"png-content", "image/png")),
+        ],
+    )
+    assert response.status_code == 200
+    project_id = response.json()["project"]["id"]
+    assert observed["suffix"] == ".png"
+    try:
+        detail = client.get(f"/api/projects/{project_id}")
+        assert detail.status_code == 200
+        assert detail.json()["assets"][0]["asset_type"] == "image"
+        assert detail.json()["assets"][0]["filename"] == "overlay.png"
+        assert detail.json()["assets"][0]["width"] == 640
+        assert detail.json()["assets"][0]["height"] == 360
+    finally:
+        client.delete(f"/api/projects/{project_id}")

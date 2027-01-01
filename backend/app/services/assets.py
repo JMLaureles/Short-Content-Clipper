@@ -43,7 +43,9 @@ async def store_project_asset(
     asset_dir = settings.assets_dir / project_id
     asset_dir.mkdir(parents=True, exist_ok=True)
     destination = asset_dir / f"{asset_id}{extension}"
-    temporary = asset_dir / f"{asset_id}{extension}.uploading"
+    # Preserve the original suffix for ffprobe's format detection.  Some image
+    # decoders rely on the filename/extension in addition to file contents.
+    temporary = asset_dir / f"{asset_id}.uploading{extension}"
     size_bytes = 0
     persisted = False
 

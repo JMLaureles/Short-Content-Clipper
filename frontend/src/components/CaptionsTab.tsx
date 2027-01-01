@@ -221,7 +221,7 @@ export function CaptionsTab({
                       : "border-zinc-800/80 bg-zinc-900/50"
                   }`}
                 >
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       onClick={() => onSeek(cue.start)}
                       className="font-mono text-[10px] text-zinc-400 hover:text-cyan-300"
@@ -258,7 +258,7 @@ export function CaptionsTab({
                       }}
                       className="w-20 rounded border border-zinc-700 bg-zinc-950 px-1 py-1 text-[11px] text-zinc-300"
                     />
-                    <div className="ml-auto flex items-center gap-1">
+                    <div className="ml-0 sm:ml-auto flex shrink-0 items-center gap-1">
                       <button
                         onClick={() => splitCue(cue)}
                         disabled={cue.text.trim().split(/\s+/).length < 2}

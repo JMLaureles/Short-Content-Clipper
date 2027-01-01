@@ -2,8 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import {
   Clock,
   Film,
+  FileImage,
+  FileVideo,
   Link2,
   Loader2,
+  Music2,
   Settings,
   Sparkles,
   Trash2,
@@ -52,8 +55,44 @@ export function HomePage({ settings, onOpenSettings, onProjectStarted, onOpenPro
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [recentProjects, setRecentProjects] = useState<ProjectModel[]>([]);
+  const [supplementalPreviewUrls, setSupplementalPreviewUrls] = useState<Record<number, string>>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
   const supplementalFileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const urls = supplementalFiles.reduce<Record<number, string>>((result, asset, index) => {
+      if (asset.type.startsWith("image/")) {
+        result[index] = URL.createObjectURL(asset);
+      }
+      return result;
+    }, {});
+    setSupplementalPreviewUrls(urls);
+    return () => {
+      Object.values(urls).forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [supplementalFiles]);
+
+  const appendSupplementalFiles = (files: File[]) => {
+    const supported = files.filter((asset) =>
+      asset.type.startsWith("image/") ||
+      asset.type.startsWith("video/") ||
+      asset.type.startsWith("audio/")
+    );
+    if (!supported.length) {
+      setError("Choose an image, video, or audio supplement.");
+      return;
+    }
+    setSupplementalFiles((current) => {
+      const known = new Set(current.map((asset) => `${asset.name}:${asset.size}:${asset.lastModified}`));
+      return [
+        ...current,
+        ...supported.filter((asset) =>
+          !known.has(`${asset.name}:${asset.size}:${asset.lastModified}`)
+        ),
+      ];
+    });
+    setError(null);
+  };
 
   const loadProjects = async () => {
     try {
@@ -313,7 +352,14 @@ export function HomePage({ settings, onOpenSettings, onProjectStarted, onOpenPro
               </div>
             )}
 
-            <section className="rounded-xl border border-zinc-800 bg-zinc-900/30 p-4 space-y-3">
+            <section
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => {
+                event.preventDefault();
+                appendSupplementalFiles(Array.from(event.dataTransfer.files));
+              }}
+              className="rounded-xl border border-zinc-800 bg-zinc-900/30 p-4 space-y-3"
+            >
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <h3 className="text-xs font-semibold text-zinc-200">Supplementary assets</h3>
@@ -335,22 +381,36 @@ export function HomePage({ settings, onOpenSettings, onProjectStarted, onOpenPro
                   accept="video/*,image/*,audio/*"
                   className="hidden"
                   onChange={(event) => {
-                    setSupplementalFiles((current) => [
-                      ...current,
-                      ...Array.from(event.target.files ?? []),
-                    ]);
+                    appendSupplementalFiles(Array.from(event.target.files ?? []));
                     event.target.value = "";
                   }}
                 />
               </div>
               {supplementalFiles.length > 0 && (
-                <ul className="space-y-1">
+                <ul className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {supplementalFiles.map((asset, index) => (
                     <li
                       key={`${asset.name}-${asset.size}-${index}`}
-                      className="flex items-center justify-between gap-3 rounded-lg bg-zinc-900 px-3 py-2 text-xs"
+                      className="relative min-w-0 rounded-lg border border-zinc-800 bg-zinc-950 overflow-hidden"
                     >
-                      <span className="min-w-0 truncate text-zinc-300">{asset.name}</span>
+                      {supplementalPreviewUrls[index] ? (
+                        <img
+                          src={supplementalPreviewUrls[index]}
+                          alt=""
+                          className="h-20 w-full object-cover"
+                        />
+                      ) : (
+                        <div className="h-20 w-full flex items-center justify-center text-zinc-500">
+                          {asset.type.startsWith("video/")
+                            ? <FileVideo className="h-6 w-6" />
+                            : asset.type.startsWith("audio/")
+                              ? <Music2 className="h-6 w-6" />
+                              : <FileImage className="h-6 w-6" />}
+                        </div>
+                      )}
+                      <div className="px-2 py-1.5 border-t border-zinc-800">
+                        <p className="truncate text-[11px] text-zinc-300" title={asset.name}>{asset.name}</p>
+                      </div>
                       <button
                         type="button"
                         onClick={() =>
@@ -358,10 +418,10 @@ export function HomePage({ settings, onOpenSettings, onProjectStarted, onOpenPro
                             current.filter((_, itemIndex) => itemIndex !== index)
                           )
                         }
-                        className="text-zinc-500 hover:text-rose-300"
+                        className="absolute right-1.5 top-1.5 rounded-full border border-zinc-700/80 bg-zinc-950/90 p-1 text-zinc-400 hover:text-rose-300"
                         aria-label={`Remove ${asset.name}`}
                       >
-                        Remove
+                        <Trash2 className="h-3 w-3" />
                       </button>
                     </li>
                   ))}
