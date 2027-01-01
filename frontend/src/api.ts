@@ -1,5 +1,4 @@
 import type {
-  AIEditProposal,
   AIProvider,
   ClipMode,
   ClipModel,
@@ -7,7 +6,6 @@ import type {
   ProjectDetailResponse,
   ProjectModel,
   SettingsStatus,
-  SocialMetadata,
 } from "./types";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -121,30 +119,6 @@ export const api = {
 
   deleteClip: (clipId: string) =>
     request<{ deleted: boolean }>(`/api/clips/${clipId}`, { method: "DELETE" }),
-
-  splitClip: (clipId: string, splitTime: number) =>
-    request<{ left: ClipModel; right: ClipModel }>(`/api/clips/${clipId}/split`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ split_time: splitTime }),
-    }),
-
-  cleanFillers: (clipId: string) =>
-    request<{ hide_word_ids: string[]; count: number }>(`/api/clips/${clipId}/clean-fillers`, {
-      method: "POST",
-    }),
-
-  aiEditClip: (clipId: string, instruction: string, provider?: AIProvider, model?: string) =>
-    request<AIEditProposal>(`/api/clips/${clipId}/ai-edit`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ instruction, provider, model }),
-    }),
-
-  generateSocialMeta: (clipId: string) =>
-    request<SocialMetadata>(`/api/clips/${clipId}/social-meta`, {
-      method: "POST",
-    }),
 
   exportClips: (projectId: string, clipIds?: string[]) =>
     request<{ job: JobModel }>(`/api/projects/${projectId}/export`, {

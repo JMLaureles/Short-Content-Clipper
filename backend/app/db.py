@@ -10,10 +10,8 @@ from .config import settings
 from .models import (
     CaptionOverride,
     ClipModel,
-    EditedWord,
     JobModel,
     ProjectModel,
-    SocialMetadata,
     TimeSegment,
     TranscriptData,
     TranscriptSegment,
@@ -87,16 +85,8 @@ def init_db() -> None:
                     enabled INTEGER NOT NULL DEFAULT 1,
                     crop_mode TEXT NOT NULL DEFAULT 'crop',
                     crop_x REAL NOT NULL DEFAULT 0.0,
-                    crop_y REAL NOT NULL DEFAULT 0.0,
-                    aspect_preset TEXT NOT NULL DEFAULT '9:16',
-                    output_width INTEGER NOT NULL DEFAULT 1080,
-                    output_height INTEGER NOT NULL DEFAULT 1920,
                     caption_template_id TEXT NOT NULL DEFAULT 'hormozi_pop',
-                    caption_scale REAL NOT NULL DEFAULT 1.0,
-                    caption_y_pct REAL NOT NULL DEFAULT 78.0,
                     caption_overrides_json TEXT NOT NULL DEFAULT '{}',
-                    edited_words_json TEXT,
-                    social_meta_json TEXT,
                     hook_enabled INTEGER NOT NULL DEFAULT 1,
                     hook_duration REAL NOT NULL DEFAULT 3.0,
                     auto_trim_pauses INTEGER NOT NULL DEFAULT 0,
@@ -122,23 +112,6 @@ def init_db() -> None:
                 );
                 """
             )
-            # Safe idempotent migrations for existing v1 SQLite databases
-            existing_cols = {
-                r["name"] for r in conn.execute("PRAGMA table_info(clips)").fetchall()
-            }
-            migrations = [
-                ("aspect_preset", "TEXT NOT NULL DEFAULT '9:16'"),
-                ("output_width", "INTEGER NOT NULL DEFAULT 1080"),
-                ("output_height", "INTEGER NOT NULL DEFAULT 1920"),
-                ("crop_y", "REAL NOT NULL DEFAULT 0.0"),
-                ("caption_scale", "REAL NOT NULL DEFAULT 1.0"),
-                ("caption_y_pct", "REAL NOT NULL DEFAULT 78.0"),
-                ("edited_words_json", "TEXT"),
-                ("social_meta_json", "TEXT"),
-            ]
-            for col_name, col_def in migrations:
-                if col_name not in existing_cols:
-                    conn.execute(f"ALTER TABLE clips ADD COLUMN {col_name} {col_def}")
             conn.commit()
 
 
@@ -176,15 +149,6 @@ def _row_to_clip(row: sqlite3.Row) -> ClipModel:
     if not segments:
         segments = [TimeSegment(start=float(row["start_time"]), end=float(row["end_time"]))]
     raw_overrides = json.loads(row["caption_overrides_json"] or "{}")
-    keys = row.keys()
-    raw_edited = row["edited_words_json"] if "edited_words_json" in keys else None
-    edited_words = (
-        [EditedWord(**w) for w in json.loads(raw_edited)]
-        if raw_edited
-        else None
-    )
-    raw_social = row["social_meta_json"] if "social_meta_json" in keys else None
-    social_meta = SocialMetadata(**json.loads(raw_social)) if raw_social else None
     return ClipModel(
         id=row["id"],
         project_id=row["project_id"],
@@ -197,18 +161,10 @@ def _row_to_clip(row: sqlite3.Row) -> ClipModel:
         start_time=float(row["start_time"]),
         end_time=float(row["end_time"]),
         enabled=bool(row["enabled"]),
-        aspect_preset=(row["aspect_preset"] if "aspect_preset" in keys else "9:16") or "9:16",
-        output_width=int((row["output_width"] if "output_width" in keys else 1080) or 1080),
-        output_height=int((row["output_height"] if "output_height" in keys else 1920) or 1920),
         crop_mode=row["crop_mode"] if row["crop_mode"] in ("crop", "blur") else "crop",
         crop_x=float(row["crop_x"]),
-        crop_y=float((row["crop_y"] if "crop_y" in keys else 0.0) or 0.0),
         caption_template_id=row["caption_template_id"] or "hormozi_pop",
-        caption_scale=float((row["caption_scale"] if "caption_scale" in keys else 1.0) or 1.0),
-        caption_y_pct=float((row["caption_y_pct"] if "caption_y_pct" in keys else 78.0) or 78.0),
         caption_overrides=CaptionOverride(**raw_overrides),
-        edited_words=edited_words,
-        social_meta=social_meta,
         hook_enabled=bool(row["hook_enabled"]),
         hook_duration=float(row["hook_duration"] or 3.0),
         auto_trim_pauses=bool(row["auto_trim_pauses"]),
@@ -431,13 +387,10 @@ def create_clip(project_id: str, data: dict[str, Any]) -> ClipModel:
                 """
                 INSERT INTO clips (
                     id, project_id, layer_index, title, hook_text, reason, score,
-                    segments_json, start_time, end_time, enabled, aspect_preset,
-                    output_width, output_height, crop_mode, crop_x, crop_y,
-                    caption_template_id, caption_scale, caption_y_pct,
-                    caption_overrides_json, edited_words_json, social_meta_json,
-                    hook_enabled, hook_duration, auto_trim_pauses, pause_threshold,
-                    export_path, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    segments_json, start_time, end_time, enabled, crop_mode, crop_x,
+                    caption_template_id, caption_overrides_json, hook_enabled,
+                    hook_duration, auto_trim_pauses, pause_threshold, export_path, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     data["id"],
@@ -450,23 +403,15 @@ def create_clip(project_id: str, data: dict[str, Any]) -> ClipModel:
                     json.dumps(segs),
                     float(data["start_time"]),
                     float(data["end_time"]),
-                    1 if data.get("enabled", True) else 0,
-                    data.get("aspect_preset", "9:16"),
-                    int(data.get("output_width", 1080)),
-                    int(data.get("output_height", 1920)),
+                    1,
                     data.get("crop_mode", "crop"),
                     float(data.get("crop_x", 0.0)),
-                    float(data.get("crop_y", 0.0)),
                     data.get("caption_template_id", "hormozi_pop"),
-                    float(data.get("caption_scale", 1.0)),
-                    float(data.get("caption_y_pct", 78.0)),
-                    json.dumps(data.get("caption_overrides", {})),
-                    json.dumps(data["edited_words"]) if data.get("edited_words") is not None else None,
-                    json.dumps(data["social_meta"]) if data.get("social_meta") is not None else None,
-                    1 if data.get("hook_enabled", True) else 0,
-                    float(data.get("hook_duration", 3.0)),
-                    1 if data.get("auto_trim_pauses", False) else 0,
-                    float(data.get("pause_threshold", 0.75)),
+                    json.dumps({}),
+                    1,
+                    3.0,
+                    0,
+                    0.75,
                     None,
                     now,
                 ),
@@ -506,18 +451,6 @@ def update_clip(clip_id: str, **fields: Any) -> ClipModel | None:
         elif k == "caption_overrides":
             mapped["caption_overrides_json"] = json.dumps(
                 v.model_dump() if isinstance(v, CaptionOverride) else v
-            )
-        elif k == "edited_words":
-            mapped["edited_words_json"] = (
-                json.dumps([w.model_dump() if isinstance(w, EditedWord) else w for w in v])
-                if v is not None
-                else None
-            )
-        elif k == "social_meta":
-            mapped["social_meta_json"] = (
-                json.dumps(v.model_dump() if isinstance(v, SocialMetadata) else v)
-                if v is not None
-                else None
             )
         elif k in ("enabled", "hook_enabled", "auto_trim_pauses"):
             mapped[k] = 1 if v else 0

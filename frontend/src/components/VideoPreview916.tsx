@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Hand,
   Maximize2,
@@ -10,15 +10,9 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { getCaptionTemplate } from "../constants/captionTemplates";
 import { formatTime } from "../constants/defaults";
 import type { ClipModel, WordToken } from "../types";
-import {
-  computeMaxCharsPerLine,
-  computePreviewCaptionMetrics,
-  getVisibleClipWords,
-  groupWordsIntoLines,
-  layoutGroupLines,
-} from "../utils/captionLayout";
 
 interface Props {
   videoRef: React.RefObject<HTMLVideoElement | null>;
@@ -35,6 +29,38 @@ interface Props {
   onLoadedMetadata: (duration: number) => void;
 }
 
+interface DisplayWord {
+  id: number;
+  start: number;
+  end: number;
+  text: string;
+}
+
+function groupWords(words: DisplayWord[], wordsPerLine: number): DisplayWord[][] {
+  if (words.length === 0) return [];
+  const groups: DisplayWord[][] = [];
+  let current: DisplayWord[] = [];
+  for (const w of words) {
+    let shouldBreak = false;
+    if (current.length > 0) {
+      const prev = current[current.length - 1];
+      if (current.length >= wordsPerLine) shouldBreak = true;
+      else if (w.start - prev.end > 0.65) shouldBreak = true;
+      else if (/[.!?]$/.test(prev.text) && current.length >= Math.max(1, wordsPerLine - 1)) {
+        shouldBreak = true;
+      }
+    }
+    if (shouldBreak) {
+      groups.push(current);
+      current = [w];
+    } else {
+      current.push(w);
+    }
+  }
+  if (current.length > 0) groups.push(current);
+  return groups;
+}
+
 export function VideoPreview916({
   videoRef,
   videoUrl,
@@ -49,30 +75,16 @@ export function VideoPreview916({
   onTimeUpdate,
   onLoadedMetadata,
 }: Props) {
-  const stageRef = useRef<HTMLDivElement>(null);
-  const [stageSize, setStageSize] = useState({ width: 280, height: 498 });
+  const template = getCaptionTemplate(clip?.caption_template_id ?? "hormozi_pop");
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [panMode, setPanMode] = useState(false);
   const [isDraggingPan, setIsDraggingPan] = useState(false);
   const didDragRef = useRef(false);
 
-  // Measure actual rendered video box so caption font sizes scale 1:1 with exported MP4
-  useEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver((entries) => {
-      const rect = entries[0]?.contentRect;
-      if (rect && rect.width > 0 && rect.height > 0) {
-        setStageSize({ width: rect.width, height: rect.height });
-      }
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [clip?.output_width, clip?.output_height]);
-
   const MIN_ZOOM = 0.5;
   const MAX_ZOOM = 3;
+
   const clampZoom = (z: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(z.toFixed(2))));
 
   const resetView = () => {
@@ -80,12 +92,18 @@ export function VideoPreview916({
     setPan({ x: 0, y: 0 });
   };
 
+  const adjustZoom = (delta: number) => {
+    setZoom((z) => clampZoom(z + delta));
+  };
+
   const handleWheel = (e: React.WheelEvent) => {
     e.preventDefault();
-    setZoom((z) => clampZoom(z + (e.deltaY < 0 ? 0.12 : -0.12)));
+    const step = e.deltaY < 0 ? 0.12 : -0.12;
+    setZoom((z) => clampZoom(z + step));
   };
 
   const handlePointerDown = (e: React.PointerEvent) => {
+    // Allow panning with Hand tool active OR middle mouse button OR Alt+drag
     const shouldPan = panMode || e.button === 1 || e.altKey;
     if (!shouldPan) {
       didDragRef.current = false;
@@ -102,7 +120,9 @@ export function VideoPreview916({
     const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
-      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) didDragRef.current = true;
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+        didDragRef.current = true;
+      }
       setPan({ x: origPan.x + dx, y: origPan.y + dy });
     };
 
@@ -117,36 +137,43 @@ export function VideoPreview916({
   };
 
   const isViewTransformed = zoom !== 1 || pan.x !== 0 || pan.y !== 0;
-
-  const outW = clip?.output_width || 1080;
-  const outH = clip?.output_height || 1920;
-  const metrics = clip
-    ? computePreviewCaptionMetrics(clip, stageSize.width, stageSize.height)
-    : null;
-  const template = metrics?.template ?? null;
-
   const uppercase =
-    clip && template
-      ? clip.caption_overrides.uppercase !== null && clip.caption_overrides.uppercase !== undefined
-        ? clip.caption_overrides.uppercase
-        : template.uppercase
-      : true;
-  const wordsPerLine = clip && template ? (clip.caption_overrides.words_per_line ?? template.wordsPerLine) : 3;
+    clip?.caption_overrides.uppercase !== null && clip?.caption_overrides.uppercase !== undefined
+      ? clip.caption_overrides.uppercase
+      : template.uppercase;
+  const wordsPerLine = clip?.caption_overrides.words_per_line ?? template.wordsPerLine;
 
-  const clipWords = useMemo(() => (clip ? getVisibleClipWords(clip, words) : []), [clip, words]);
-  const captionGroups = useMemo(
-    () => groupWordsIntoLines(clipWords, wordsPerLine),
-    [clipWords, wordsPerLine]
-  );
+  // Words inside the active clip work area with user overrides applied
+  const clipWords = useMemo<DisplayWord[]>(() => {
+    if (!clip) return [];
+    const hidden = new Set(clip.caption_overrides.hidden_word_ids ?? []);
+    const overrides = clip.caption_overrides.word_texts ?? {};
+    return words
+      .filter((w) => {
+        if (hidden.has(w.id)) return false;
+        const mid = (w.start + w.end) / 2;
+        return mid >= clip.start_time && mid <= clip.end_time;
+      })
+      .map((w) => ({
+        id: w.id,
+        start: w.start,
+        end: w.end,
+        text: (overrides[String(w.id)] ?? w.text).trim(),
+      }))
+      .filter((w) => w.text.length > 0);
+  }, [clip, words]);
 
+  const captionGroups = useMemo(() => groupWords(clipWords, wordsPerLine), [clipWords, wordsPerLine]);
+
+  // Find active group & word for current playback time
   const activeState = useMemo(() => {
-    if (!metrics) return null;
     for (const group of captionGroups) {
-      const gStart = group[0].start - 0.04;
-      const gEnd = group[group.length - 1].end + 0.08;
+      const gStart = group[0].start - 0.05;
+      const gEnd = group[group.length - 1].end + 0.12;
       if (currentTime >= gStart && currentTime <= gEnd) {
         let activeIdx = group.findIndex((w) => currentTime >= w.start - 0.03 && currentTime <= w.end + 0.06);
         if (activeIdx === -1) {
+          // Pick closest preceding word inside group
           for (let i = group.length - 1; i >= 0; i--) {
             if (currentTime >= group[i].start) {
               activeIdx = i;
@@ -155,17 +182,11 @@ export function VideoPreview916({
           }
           if (activeIdx === -1) activeIdx = 0;
         }
-        const maxChars = computeMaxCharsPerLine(
-          metrics.outW,
-          metrics.assFontSize * metrics.template.cssMetricRatio,
-          uppercase
-        );
-        const lines = layoutGroupLines(group, uppercase, maxChars);
-        return { lines, activeIdx };
+        return { group, activeIdx };
       }
     }
     return null;
-  }, [captionGroups, currentTime, metrics, uppercase]);
+  }, [captionGroups, currentTime]);
 
   const showHook =
     !!clip &&
@@ -174,36 +195,23 @@ export function VideoPreview916({
     currentTime >= clip.start_time &&
     currentTime <= clip.start_time + clip.hook_duration;
 
+  // object-position maps crop_x [-1, +1] -> [0%, 100%]
   const objectPosX = `${((clip?.crop_x ?? 0) + 1) * 50}%`;
-  const objectPosY = `${((clip?.crop_y ?? 0) + 1) * 50}%`;
   const isBlur = clip?.crop_mode === "blur";
 
   const handleVideoTimeUpdate = () => {
     const v = videoRef.current;
     if (!v) return;
-    if (clip && isPlaying) {
-      const segs = clip.segments?.length ? clip.segments : [{ start: clip.start_time, end: clip.end_time }];
-      // Skip across jump-cut gaps when clip has multiple segments
-      if (segs.length > 1) {
-        const curSegIdx = segs.findIndex((s) => v.currentTime >= s.start - 0.05 && v.currentTime <= s.end + 0.05);
-        if (curSegIdx === -1) {
-          const nextSeg = segs.find((s) => s.start > v.currentTime);
-          v.currentTime = nextSeg ? nextSeg.start : segs[0].start;
-        } else if (v.currentTime >= segs[curSegIdx].end) {
-          const nextSeg = segs[curSegIdx + 1];
-          v.currentTime = nextSeg ? nextSeg.start : segs[0].start;
-        }
-      } else if (v.currentTime >= clip.end_time) {
-        v.currentTime = clip.start_time;
-        v.play().catch(() => {});
-      }
+    if (clip && isPlaying && v.currentTime >= clip.end_time) {
+      v.currentTime = clip.start_time;
+      v.play().catch(() => {});
     }
     onTimeUpdate(v.currentTime);
   };
 
   return (
     <div className="flex flex-col items-center justify-center h-full w-full min-h-0 px-4 py-3 select-none overflow-hidden">
-      {/* Dynamic aspect ratio viewport supporting preview zoom & pan */}
+      {/* 9:16 Stage scales dynamically when the work area is resized; supports viewport zoom & pan */}
       <div
         onWheel={handleWheel}
         onPointerDown={handlePointerDown}
@@ -211,125 +219,112 @@ export function VideoPreview916({
           if (e.target === e.currentTarget) resetView();
         }}
         className={`relative flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden rounded-2xl ${
-          panMode ? (isDraggingPan ? "cursor-grabbing" : "cursor-grab") : ""
+          panMode
+            ? isDraggingPan
+              ? "cursor-grabbing"
+              : "cursor-grab"
+            : ""
         }`}
       >
         <div
-          ref={stageRef}
           onClick={() => {
             if (panMode || didDragRef.current) return;
             onTogglePlay();
           }}
           style={{
-            aspectRatio: `${outW} / ${outH}`,
-            maxHeight: "100%",
-            maxWidth: "100%",
-            height: outH >= outW ? "100%" : "auto",
-            width: outW > outH ? "100%" : "auto",
             transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
             transformOrigin: "center center",
           }}
-          className={`relative rounded-xl overflow-hidden bg-black border border-zinc-800 shadow-[0_20px_60px_rgba(0,0,0,0.65)] ${
+          className={`relative aspect-[9/16] h-full max-h-full max-w-full rounded-2xl overflow-hidden bg-black border border-zinc-800 shadow-[0_20px_60px_rgba(0,0,0,0.65)] ${
             panMode ? (isDraggingPan ? "cursor-grabbing" : "cursor-grab") : "cursor-pointer"
           }`}
         >
-          {isBlur && (
-            <div className="absolute inset-0 bg-zinc-900/90 flex items-center justify-center pointer-events-none">
-              <div className="w-full h-full bg-gradient-to-b from-zinc-800/70 via-zinc-900/40 to-zinc-800/70 blur-xl scale-110" />
-            </div>
-          )}
+        {isBlur && (
+          <div className="absolute inset-0 bg-zinc-900/90 flex items-center justify-center pointer-events-none">
+            <div className="w-full h-full bg-gradient-to-b from-zinc-800/70 via-zinc-900/40 to-zinc-800/70 blur-xl scale-110" />
+          </div>
+        )}
 
-          <video
-            ref={videoRef}
-            src={videoUrl}
-            muted={muted}
-            playsInline
-            preload="auto"
-            onTimeUpdate={handleVideoTimeUpdate}
-            onLoadedMetadata={(e) => onLoadedMetadata(e.currentTarget.duration)}
-            className={`relative z-10 w-full h-full ${isBlur ? "object-contain" : "object-cover"}`}
-            style={{ objectPosition: isBlur ? "center center" : `${objectPosX} ${objectPosY}` }}
-          />
+        <video
+          ref={videoRef}
+          src={videoUrl}
+          muted={muted}
+          playsInline
+          preload="auto"
+          onTimeUpdate={handleVideoTimeUpdate}
+          onLoadedMetadata={(e) => onLoadedMetadata(e.currentTarget.duration)}
+          className={`relative z-10 w-full h-full transition-all duration-150 ${
+            isBlur ? "object-contain" : "object-cover"
+          }`}
+          style={{ objectPosition: isBlur ? "center" : `${objectPosX} center` }}
+        />
 
-          {/* Subtle safe-zone gradients */}
-          <div className="pointer-events-none absolute inset-x-0 top-0 h-[12%] bg-gradient-to-b from-black/35 to-transparent z-20" />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[16%] bg-gradient-to-t from-black/45 to-transparent z-20" />
+        {/* Subtle platform safe-zone overlay indicator */}
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/40 to-transparent z-20" />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/50 to-transparent z-20" />
 
-          {/* Opening Hook Text (anchored at 13% from top, matching ASS \an5\pos) */}
-          {showHook && clip && metrics && (
-            <div
-              className="pointer-events-none absolute left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 w-[84%] flex justify-center"
-              style={{ top: "13%" }}
-            >
-              <div
-                className="rounded-md bg-black/65 px-2.5 py-1 text-center shadow-xl"
-                style={{
-                  fontFamily: '"Arial Black", Impact, sans-serif',
-                  fontSize: `${metrics.hookCssFontSizePx}px`,
-                  fontWeight: 900,
-                  lineHeight: 1.15,
-                  color: "#FFFFFF",
-                }}
+        {/* Hook Text Overlay */}
+        {showHook && clip && (
+          <div className="pointer-events-none absolute inset-x-4 top-[11%] z-30 flex justify-center">
+            <div className="rounded-lg bg-black/80 px-3 py-1.5 text-center shadow-xl border border-white/10">
+              <span
+                className="text-sm font-black tracking-tight text-white leading-snug"
+                style={{ fontFamily: '"Arial Black", Impact, sans-serif' }}
               >
                 {clip.hook_text}
-              </div>
+              </span>
             </div>
-          )}
-
-          {/* 1:1 WYSIWYG Captions Overlay (\an5\pos anchor + explicit identical line breaks) */}
-          {activeState && metrics && template && (
-            <div
-              className="pointer-events-none absolute left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 w-[88%] flex flex-col items-center"
-              style={{ top: `${metrics.yPct}%` }}
-            >
-              <div
-                className="flex flex-col items-center text-center rounded-md"
-                style={{
-                  backgroundColor: template.bgBox ? template.bgColor : "transparent",
-                  padding: template.bgBox ? "0.18em 0.35em" : 0,
-                  fontFamily: template.fontFamily,
-                  fontSize: `${metrics.cssFontSizePx}px`,
-                  fontWeight: template.bold ? 900 : 400,
-                  lineHeight: 1.12,
-                }}
-              >
-                {activeState.lines.map((line, lineIdx) => (
-                  <div key={lineIdx} className="whitespace-nowrap flex items-center justify-center gap-[0.26em]">
-                    {line.map(({ idx, word, display }) => {
-                      const isActive = idx === activeState.activeIdx;
-                      const o = metrics.cssOutlinePx;
-                      return (
-                        <span
-                          key={word.id}
-                          style={{
-                            color: isActive ? template.highlightColor : template.primaryColor,
-                            textShadow: template.bgBox
-                              ? "none"
-                              : `0 ${o}px 0 ${template.outlineColor}, ${o}px 0 0 ${template.outlineColor}, -${o}px 0 0 ${template.outlineColor}, 0 -${o}px 0 ${template.outlineColor}, ${o}px ${o}px 0 ${template.outlineColor}, -${o}px ${o}px 0 ${template.outlineColor}, ${o}px -${o}px 0 ${template.outlineColor}, -${o}px -${o}px 0 ${template.outlineColor}, 0 ${o * 1.4}px ${o * 2}px rgba(0,0,0,0.8)`,
-                          }}
-                        >
-                          {display}
-                        </span>
-                      );
-                    })}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Dimension pill */}
-          <div className="pointer-events-none absolute top-2 right-2 z-30 rounded bg-black/55 px-1.5 py-0.5 text-[9px] font-mono text-zinc-300 border border-white/10">
-            {outW}×{outH}
           </div>
+        )}
 
-          {!isPlaying && (
-            <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
-              <div className="w-11 h-11 rounded-full bg-black/60 backdrop-blur-sm border border-white/20 flex items-center justify-center">
-                <Play className="w-5 h-5 text-white ml-0.5" />
-              </div>
+        {/* Live Word-by-Word Caption Overlay */}
+        {activeState && (
+          <div
+            className={`pointer-events-none absolute inset-x-3 z-30 flex justify-center ${
+              template.position === "center" ? "top-1/2 -translate-y-1/2" : "bottom-[20%]"
+            }`}
+          >
+            <div
+              className="flex flex-wrap justify-center items-center gap-x-1.5 gap-y-0.5 text-center px-2.5 py-1 rounded-lg max-w-[94%]"
+              style={{
+                backgroundColor: template.bgBox ? template.bgColor : "transparent",
+                fontFamily: template.fontFamily,
+                fontSize: `${template.fontSizePx}px`,
+                fontWeight: template.bold ? 900 : 500,
+                lineHeight: 1.15,
+              }}
+            >
+              {activeState.group.map((w, idx) => {
+                const isActive = idx === activeState.activeIdx;
+                const display = uppercase ? w.text.toUpperCase() : w.text;
+                return (
+                  <span
+                    key={w.id}
+                    className="inline-block transition-transform duration-75"
+                    style={{
+                      color: isActive ? template.highlightColor : template.primaryColor,
+                      transform: isActive ? "scale(1.1)" : "scale(1)",
+                      textShadow: template.bgBox
+                        ? "none"
+                        : `0 2px 0 ${template.outlineColor}, 2px 0 0 ${template.outlineColor}, -2px 0 0 ${template.outlineColor}, 0 -2px 0 ${template.outlineColor}, 0 4px 10px rgba(0,0,0,0.85)`,
+                    }}
+                  >
+                    {display}
+                  </span>
+                );
+              })}
             </div>
-          )}
+          </div>
+        )}
+
+        {/* Center Play indicator when paused */}
+        {!isPlaying && (
+          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+            <div className="w-12 h-12 rounded-full bg-black/60 backdrop-blur-sm border border-white/20 flex items-center justify-center">
+              <Play className="w-5 h-5 text-white ml-0.5" />
+            </div>
+          </div>
+        )}
         </div>
       </div>
 
@@ -364,13 +359,14 @@ export function VideoPreview916({
           </button>
         </div>
 
+        {/* Canvas Zoom & Pan Toolbar (preview only, does not affect export) */}
         <div
           className="flex items-center gap-1 rounded-xl border border-zinc-800 bg-zinc-900/80 px-2 py-1.5"
           title="Preview zoom & pan (does not change exported MP4)"
         >
           <button
             onClick={() => setPanMode((p) => !p)}
-            title={panMode ? "Pan tool active (click to switch back)" : "Hand / Pan tool (or Alt/middle-click & drag)"}
+            title={panMode ? "Pan tool active (drag to move preview, click to switch back to play)" : "Enable Hand / Pan tool (or hold Alt / middle-click & drag)"}
             className={`rounded-lg p-1.5 transition ${
               panMode
                 ? "bg-violet-600 text-white"
@@ -381,21 +377,24 @@ export function VideoPreview916({
           </button>
           <div className="h-4 w-px bg-zinc-800 mx-0.5" />
           <button
-            onClick={() => setZoom((z) => clampZoom(z - 0.15))}
+            onClick={() => adjustZoom(-0.15)}
             disabled={zoom <= MIN_ZOOM}
+            title="Zoom out preview (or scroll down)"
             className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white disabled:opacity-35 transition"
           >
             <ZoomOut className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={resetView}
+            title="Click to reset zoom & pan to Fit"
             className="font-mono text-[11px] text-zinc-300 hover:text-white px-1.5 min-w-[44px] text-center transition"
           >
             {Math.round(zoom * 100)}%
           </button>
           <button
-            onClick={() => setZoom((z) => clampZoom(z + 0.15))}
+            onClick={() => adjustZoom(0.15)}
             disabled={zoom >= MAX_ZOOM}
+            title="Zoom in preview (or scroll up)"
             className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white disabled:opacity-35 transition"
           >
             <ZoomIn className="w-3.5 h-3.5" />
@@ -403,7 +402,7 @@ export function VideoPreview916({
           {isViewTransformed && (
             <button
               onClick={resetView}
-              title="Reset view"
+              title="Fit & center preview"
               className="rounded-lg p-1 text-cyan-400 hover:bg-zinc-800 hover:text-cyan-300 transition ml-0.5"
             >
               <Maximize2 className="w-3.5 h-3.5" />

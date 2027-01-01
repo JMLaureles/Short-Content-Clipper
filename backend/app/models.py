@@ -49,22 +49,6 @@ class CaptionOverride(BaseModel):
     words_per_line: int | None = Field(default=None, ge=1, le=8)
 
 
-class EditedWord(BaseModel):
-    """Per-clip editable caption word supporting rewrites, timing shifts, and added missed words."""
-    id: str
-    start: float = Field(ge=0)
-    end: float = Field(gt=0)
-    text: str
-    hidden: bool = False
-    is_custom: bool = False
-
-
-class SocialMetadata(BaseModel):
-    title: str = ""
-    description: str = ""
-    hashtags: list[str] = Field(default_factory=list)
-
-
 class ClipModel(BaseModel):
     id: str
     project_id: str
@@ -77,18 +61,10 @@ class ClipModel(BaseModel):
     start_time: float
     end_time: float
     enabled: bool = True
-    aspect_preset: str = "9:16"
-    output_width: int = Field(default=1080, ge=320, le=3840)
-    output_height: int = Field(default=1920, ge=320, le=3840)
     crop_mode: Literal["crop", "blur"] = "crop"
     crop_x: float = Field(default=0.0, ge=-1.0, le=1.0)
-    crop_y: float = Field(default=0.0, ge=-1.0, le=1.0)
     caption_template_id: str = "hormozi_pop"
-    caption_scale: float = Field(default=1.0, ge=0.5, le=1.8)
-    caption_y_pct: float = Field(default=78.0, ge=10.0, le=92.0)
     caption_overrides: CaptionOverride = Field(default_factory=CaptionOverride)
-    edited_words: list[EditedWord] | None = None
-    social_meta: SocialMetadata | None = None
     hook_enabled: bool = True
     hook_duration: float = Field(default=3.0, ge=0.5, le=10.0)
     auto_trim_pauses: bool = False
@@ -104,9 +80,6 @@ class ClipCreateRequest(BaseModel):
     end_time: float = Field(gt=0)
     hook_text: str = ""
     caption_template_id: str = "hormozi_pop"
-    aspect_preset: str = "9:16"
-    output_width: int = Field(default=1080, ge=320, le=3840)
-    output_height: int = Field(default=1920, ge=320, le=3840)
 
 
 class ClipUpdateRequest(BaseModel):
@@ -117,47 +90,14 @@ class ClipUpdateRequest(BaseModel):
     end_time: float | None = Field(default=None, gt=0)
     segments: list[TimeSegment] | None = None
     enabled: bool | None = None
-    aspect_preset: str | None = None
-    output_width: int | None = Field(default=None, ge=320, le=3840)
-    output_height: int | None = Field(default=None, ge=320, le=3840)
     crop_mode: Literal["crop", "blur"] | None = None
     crop_x: float | None = Field(default=None, ge=-1.0, le=1.0)
-    crop_y: float | None = Field(default=None, ge=-1.0, le=1.0)
     caption_template_id: str | None = None
-    caption_scale: float | None = Field(default=None, ge=0.5, le=1.8)
-    caption_y_pct: float | None = Field(default=None, ge=10.0, le=92.0)
     caption_overrides: CaptionOverride | None = None
-    edited_words: list[EditedWord] | None = None
-    social_meta: SocialMetadata | None = None
     hook_enabled: bool | None = None
     hook_duration: float | None = Field(default=None, ge=0.5, le=10.0)
     auto_trim_pauses: bool | None = None
     pause_threshold: float | None = Field(default=None, ge=0.3, le=3.0)
-
-
-class SplitClipRequest(BaseModel):
-    split_time: float = Field(gt=0)
-
-
-class AIEditRequest(BaseModel):
-    instruction: str
-    provider: Literal["ollama", "gemini"] | None = None
-    model: str | None = None
-
-
-class AIEditProposal(BaseModel):
-    summary: str
-    new_title: str | None = None
-    new_hook_text: str | None = None
-    hook_enabled: bool | None = None
-    new_start_time: float | None = None
-    new_end_time: float | None = None
-    new_segments: list[TimeSegment] | None = None
-    caption_template_id: str | None = None
-    caption_scale: float | None = None
-    caption_y_pct: float | None = None
-    word_updates: dict[str, str] = Field(default_factory=dict)
-    hide_word_ids: list[str] = Field(default_factory=list)
 
 
 class ProjectModel(BaseModel):

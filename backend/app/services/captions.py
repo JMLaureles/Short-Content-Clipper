@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..models import ClipModel, EditedWord, TimeSegment, WordToken
+from ..models import ClipModel, TimeSegment, WordToken
 
 
 @dataclass(frozen=True)
@@ -14,7 +14,7 @@ class CaptionTemplate:
     name: str
     description: str
     font_name: str
-    font_size: int  # ASS PlayRes at canonical 1080 short-side reference
+    font_size: int  # ASS playres 1080x1920
     primary_color: str  # hex #RRGGBB
     highlight_color: str  # hex #RRGGBB
     outline_color: str  # hex #RRGGBB
@@ -22,17 +22,13 @@ class CaptionTemplate:
     shadow: float
     uppercase: bool
     words_per_line: int
-    alignment: int  # legacy default (preview & ASS both anchor via \an5\pos)
+    alignment: int  # ASS numpad alignment (2=bottom-center, 5=mid-center)
     margin_v: int
-    default_y_pct: float  # canonical % from top for \pos anchor
     bold: bool
     bg_box: bool = False
     bg_color: str = "#000000"
     bg_alpha: int = 150  # 0 opaque .. 255 transparent
-    pop_scale: int = 114  # percentage for word_by_word active word
-    # Calibrated multiplier converting ASS Fontsize -> CSS font-size at same px height
-    # (Windows libass FreeType metrics render slightly smaller than CSS em-box for most fonts)
-    css_metric_ratio: float = 0.78
+    pop_scale: int = 114  # percentage for active word
 
 
 CAPTION_TEMPLATES: dict[str, CaptionTemplate] = {
@@ -41,7 +37,7 @@ CAPTION_TEMPLATES: dict[str, CaptionTemplate] = {
         name="Hormozi Pop",
         description="Bold uppercase with bright yellow active word pop",
         font_name="Arial Black",
-        font_size=88,
+        font_size=84,
         primary_color="#FFFFFF",
         highlight_color="#FFE600",
         outline_color="#000000",
@@ -49,19 +45,17 @@ CAPTION_TEMPLATES: dict[str, CaptionTemplate] = {
         shadow=4,
         uppercase=True,
         words_per_line=3,
-        alignment=5,
+        alignment=2,
         margin_v=430,
-        default_y_pct=78.0,
         bold=True,
-        pop_scale=114,
-        css_metric_ratio=0.78,
+        pop_scale=116,
     ),
     "karaoke_glow": CaptionTemplate(
         id="karaoke_glow",
         name="Karaoke Glow",
         description="Crisp white text with vibrant emerald active highlight",
         font_name="Arial",
-        font_size=80,
+        font_size=76,
         primary_color="#E5E7EB",
         highlight_color="#34D399",
         outline_color="#0A0F1A",
@@ -69,19 +63,17 @@ CAPTION_TEMPLATES: dict[str, CaptionTemplate] = {
         shadow=5,
         uppercase=True,
         words_per_line=4,
-        alignment=5,
+        alignment=2,
         margin_v=400,
-        default_y_pct=79.0,
         bold=True,
         pop_scale=110,
-        css_metric_ratio=0.80,
     ),
     "clean_minimal": CaptionTemplate(
         id="clean_minimal",
         name="Clean Minimal",
         description="Modern white subtitle inside a translucent dark pill",
         font_name="Segoe UI",
-        font_size=64,
+        font_size=62,
         primary_color="#FFFFFF",
         highlight_color="#60A5FA",
         outline_color="#000000",
@@ -89,22 +81,20 @@ CAPTION_TEMPLATES: dict[str, CaptionTemplate] = {
         shadow=0,
         uppercase=False,
         words_per_line=5,
-        alignment=5,
+        alignment=2,
         margin_v=360,
-        default_y_pct=81.0,
         bold=True,
         bg_box=True,
         bg_color="#0B0F19",
         bg_alpha=120,
         pop_scale=104,
-        css_metric_ratio=0.80,
     ),
     "neon_punch": CaptionTemplate(
         id="neon_punch",
         name="Neon Punch",
         description="High-contrast electric cyan highlight with heavy outline",
         font_name="Impact",
-        font_size=92,
+        font_size=86,
         primary_color="#FFFFFF",
         highlight_color="#22D3EE",
         outline_color="#09090B",
@@ -112,19 +102,17 @@ CAPTION_TEMPLATES: dict[str, CaptionTemplate] = {
         shadow=6,
         uppercase=True,
         words_per_line=3,
-        alignment=5,
+        alignment=2,
         margin_v=440,
-        default_y_pct=77.0,
         bold=True,
-        pop_scale=116,
-        css_metric_ratio=0.82,
+        pop_scale=118,
     ),
     "editorial": CaptionTemplate(
         id="editorial",
         name="Editorial",
         description="Calm, readable lower-third captions in sentence case",
         font_name="Georgia",
-        font_size=62,
+        font_size=60,
         primary_color="#F8FAFC",
         highlight_color="#FBBF24",
         outline_color="#0F172A",
@@ -132,19 +120,17 @@ CAPTION_TEMPLATES: dict[str, CaptionTemplate] = {
         shadow=3,
         uppercase=False,
         words_per_line=6,
-        alignment=5,
+        alignment=2,
         margin_v=320,
-        default_y_pct=83.0,
         bold=False,
         pop_scale=103,
-        css_metric_ratio=0.80,
     ),
     "word_by_word": CaptionTemplate(
         id="word_by_word",
         name="Word-by-Word",
         description="Single punchy centered word synced tightly to speech",
         font_name="Arial Black",
-        font_size=114,
+        font_size=108,
         primary_color="#FFFFFF",
         highlight_color="#FF4D6D",
         outline_color="#000000",
@@ -154,10 +140,8 @@ CAPTION_TEMPLATES: dict[str, CaptionTemplate] = {
         words_per_line=1,
         alignment=5,
         margin_v=0,
-        default_y_pct=52.0,
         bold=True,
-        pop_scale=116,
-        css_metric_ratio=0.78,
+        pop_scale=118,
     ),
 }
 
@@ -204,43 +188,6 @@ def escape_ass_text(text: str) -> str:
     )
 
 
-def get_effective_words(clip: ClipModel, words: list[WordToken]) -> list[dict[str, Any]]:
-    """Return active clip words in source-video timestamps, preferring edited_words."""
-    if clip.edited_words is not None:
-        items = [
-            {
-                "id": str(w.id),
-                "start": float(w.start),
-                "end": max(float(w.end), float(w.start) + 0.04),
-                "text": w.text.strip(),
-            }
-            for w in clip.edited_words
-            if not w.hidden and w.text.strip()
-        ]
-        items.sort(key=lambda x: (x["start"], x["end"]))
-        return items
-
-    overrides = clip.caption_overrides
-    hidden = set(overrides.hidden_word_ids or [])
-    items = []
-    for w in words:
-        if w.id in hidden:
-            continue
-        text = overrides.word_texts.get(str(w.id), w.text).strip()
-        if not text:
-            continue
-        items.append(
-            {
-                "id": str(w.id),
-                "start": float(w.start),
-                "end": max(float(w.end), float(w.start) + 0.04),
-                "text": text,
-            }
-        )
-    items.sort(key=lambda x: (x["start"], x["end"]))
-    return items
-
-
 def compute_effective_segments(clip: ClipModel, words: list[WordToken]) -> list[TimeSegment]:
     """Return ordered clip segments, optionally splitting out long silences."""
     base_segments = clip.segments or [TimeSegment(start=clip.start_time, end=clip.end_time)]
@@ -248,11 +195,7 @@ def compute_effective_segments(clip: ClipModel, words: list[WordToken]) -> list[
     if not cleaned:
         cleaned = [TimeSegment(start=clip.start_time, end=max(clip.start_time + 0.5, clip.end_time))]
 
-    if not clip.auto_trim_pauses:
-        return cleaned
-
-    src_words = get_effective_words(clip, words)
-    if not src_words:
+    if not clip.auto_trim_pauses or not words:
         return cleaned
 
     threshold = max(0.3, float(clip.pause_threshold))
@@ -260,18 +203,18 @@ def compute_effective_segments(clip: ClipModel, words: list[WordToken]) -> list[
     result: list[TimeSegment] = []
 
     for seg in cleaned:
-        seg_words = [w for w in src_words if w["end"] > seg.start and w["start"] < seg.end]
+        seg_words = [w for w in words if w.end > seg.start and w.start < seg.end]
         if len(seg_words) < 2:
             result.append(seg)
             continue
 
-        cur_start = max(seg.start, seg_words[0]["start"] - pad)
-        cur_end = min(seg.end, seg_words[0]["end"] + pad)
+        cur_start = max(seg.start, seg_words[0].start - pad)
+        cur_end = min(seg.end, seg_words[0].end + pad)
 
         for w in seg_words[1:]:
-            w_start = max(seg.start, w["start"] - pad)
-            w_end = min(seg.end, w["end"] + pad)
-            gap = w["start"] - (cur_end - pad)
+            w_start = max(seg.start, w.start - pad)
+            w_end = min(seg.end, w.end + pad)
+            gap = w.start - (cur_end - pad)
             if gap > threshold:
                 if cur_end > cur_start + 0.08:
                     result.append(TimeSegment(start=round(cur_start, 3), end=round(cur_end, 3)))
@@ -291,25 +234,31 @@ def collect_remapped_words(
     words: list[WordToken],
     effective_segments: list[TimeSegment],
 ) -> list[dict[str, Any]]:
-    """Map source-time clip words onto exported clip timeline (starting at 0.0s)."""
-    src_words = get_effective_words(clip, words)
+    """Map source transcript words onto exported clip timeline (starting at 0.0s)."""
+    overrides = clip.caption_overrides
+    hidden = set(overrides.hidden_word_ids or [])
     remapped: list[dict[str, Any]] = []
     offset = 0.0
 
     for seg in effective_segments:
         seg_dur = max(0.0, seg.end - seg.start)
-        for w in src_words:
-            mid = (w["start"] + w["end"]) / 2.0
+        for w in words:
+            if w.id in hidden:
+                continue
+            mid = (w.start + w.end) / 2.0
             if mid < seg.start or mid > seg.end:
                 continue
-            rel_start = max(0.0, w["start"] - seg.start) + offset
-            rel_end = min(seg_dur, max(w["end"] - seg.start, rel_start - offset + 0.05)) + offset
+            text = overrides.word_texts.get(str(w.id), w.text).strip()
+            if not text:
+                continue
+            rel_start = max(0.0, w.start - seg.start) + offset
+            rel_end = min(seg_dur, max(w.end - seg.start, rel_start - offset + 0.05)) + offset
             remapped.append(
                 {
-                    "id": w["id"],
+                    "id": w.id,
                     "start": round(rel_start, 3),
                     "end": round(max(rel_end, rel_start + 0.05), 3),
-                    "text": w["text"],
+                    "text": text,
                 }
             )
         offset += seg_dur
@@ -347,97 +296,13 @@ def group_words_into_lines(
     return groups
 
 
-def compute_max_chars_per_line(
-    out_w: int,
-    font_size_px: float,
-    uppercase: bool,
-) -> int:
-    """Shared deterministic width budget matching frontend/src/utils/captionLayout.ts."""
-    usable_width = out_w * 0.86
-    avg_char_factor = 0.64 if uppercase else 0.52
-    return max(6, int(usable_width / max(1.0, font_size_px * avg_char_factor)))
-
-
-def layout_group_lines(
-    group: list[dict[str, Any]],
-    uppercase: bool,
-    max_chars_per_line: int,
-) -> list[list[tuple[int, str]]]:
-    """Split a word group into fixed explicit lines so preview & ASS match 1:1."""
-    rendered: list[list[tuple[int, str]]] = []
-    cur_line: list[tuple[int, str]] = []
-    cur_len = 0
-    for j, w in enumerate(group):
-        raw_text = w["text"].upper() if uppercase else w["text"]
-        needed = len(raw_text) + (1 if cur_line else 0)
-        if cur_line and cur_len + needed > max_chars_per_line:
-            rendered.append(cur_line)
-            cur_line = [(j, raw_text)]
-            cur_len = len(raw_text)
-        else:
-            cur_line.append((j, raw_text))
-            cur_len += needed
-    if cur_line:
-        rendered.append(cur_line)
-    return rendered
-
-
-def build_initial_edited_words(clip: ClipModel, words: list[WordToken]) -> list[EditedWord]:
-    """Helper converting transcript words in a clip range into EditedWord objects."""
-    overrides = clip.caption_overrides
-    hidden = set(overrides.hidden_word_ids or [])
-    result: list[EditedWord] = []
-    for w in words:
-        mid = (w.start + w.end) / 2.0
-        if mid < clip.start_time or mid > clip.end_time:
-            continue
-        text = overrides.word_texts.get(str(w.id), w.text).strip()
-        if not text:
-            continue
-        result.append(
-            EditedWord(
-                id=str(w.id),
-                start=round(w.start, 3),
-                end=round(max(w.end, w.start + 0.05), 3),
-                text=text,
-                hidden=w.id in hidden,
-                is_custom=False,
-            )
-        )
-    return result
-
-
 def generate_ass_subtitles(
     clip: ClipModel,
     words: list[WordToken],
     output_path: Path,
     effective_segments: list[TimeSegment] | None = None,
-    output_width: int | None = None,
-    output_height: int | None = None,
 ) -> Path:
     tpl = get_template(clip.caption_template_id)
-    out_w = int(output_width or clip.output_width or 1080)
-    out_h = int(output_height or clip.output_height or 1920)
-    out_w = max(320, out_w - (out_w % 2))
-    out_h = max(320, out_h - (out_h % 2))
-
-    # Scale relative to canonical short side (1080px) so 1:1, 9:16, 16:9, custom all stay balanced
-    base_scale = (min(out_w, out_h) / 1080.0) * float(clip.caption_scale or 1.0)
-    font_size = max(18, round(tpl.font_size * base_scale))
-    outline_w = round(max(1.0, tpl.outline_width * base_scale), 1)
-    shadow_d = round(max(0.0, tpl.shadow * base_scale), 1)
-    margin_lr = round(out_w * 0.07)
-
-    # Exact center anchor (\an5\pos) matches CSS `top: ${y_pct}%; left: 50%; transform: translate(-50%, -50%)`
-    pos_x = round(out_w / 2.0)
-    y_pct = max(10.0, min(92.0, float(clip.caption_y_pct or tpl.default_y_pct)))
-    pos_y = round(out_h * (y_pct / 100.0))
-
-    hook_font_size = max(18, round(58 * (min(out_w, out_h) / 1080.0)))
-    hook_outline = max(6, round(18 * (min(out_w, out_h) / 1080.0)))
-    hook_pos_y = round(out_h * 0.13)
-    hook_wrap_chars = max(16, int((out_w * 0.80) / max(1.0, hook_font_size * 0.62)))
-
     segs = effective_segments or compute_effective_segments(clip, words)
     total_duration = sum(max(0.0, s.end - s.start) for s in segs)
 
@@ -456,8 +321,8 @@ def generate_ass_subtitles(
     lines: list[str] = [
         "[Script Info]",
         "ScriptType: v4.00+",
-        f"PlayResX: {out_w}",
-        f"PlayResY: {out_h}",
+        "PlayResX: 1080",
+        "PlayResY: 1920",
         "WrapStyle: 2",
         "ScaledBorderAndShadow: yes",
         "",
@@ -469,35 +334,38 @@ def generate_ass_subtitles(
             "Alignment, MarginL, MarginR, MarginV, Encoding"
         ),
         (
-            f"Style: Caption,{tpl.font_name},{font_size},"
+            f"Style: Caption,{tpl.font_name},{tpl.font_size},"
             f"{primary_ass},{highlight_ass},{outline_ass},{back_ass},"
-            f"{bold_flag},0,0,0,100,100,0,0,{border_style},{outline_w:.1f},{shadow_d:.1f},"
-            f"5,{margin_lr},{margin_lr},0,1"
+            f"{bold_flag},0,0,0,100,100,0,0,{border_style},{tpl.outline_width:.1f},{tpl.shadow:.1f},"
+            f"{tpl.alignment},70,70,{tpl.margin_v},1"
         ),
+        # Hook banner style rendered cleanly in top safe zone without Windows drawtext escaping issues
         (
-            f"Style: Hook,Arial Black,{hook_font_size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H66000000,"
-            f"-1,0,0,0,100,100,0,0,3,{hook_outline},0,5,{margin_lr},{margin_lr},0,1"
+            "Style: Hook,Arial Black,58,&H00FFFFFF,&H00FFFFFF,&H00000000,&H66000000,"
+            "-1,0,0,0,100,100,0,0,3,18,0,8,90,90,220,1"
         ),
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
 
-    # Optional opening hook text overlay anchored consistently at top safe zone
+    # Optional opening hook text overlay (explicitly wrapped since WrapStyle: 2)
     if clip.hook_enabled and clip.hook_text.strip():
         hook_end = min(total_duration if total_duration > 0 else clip.hook_duration, clip.hook_duration)
         wrapped_hook = r"\N".join(
             escape_ass_text(line)
-            for line in textwrap.wrap(clip.hook_text.strip(), width=hook_wrap_chars)
+            for line in textwrap.wrap(clip.hook_text.strip(), width=26)
         )
         lines.append(
             f"Dialogue: 2,{format_ass_time(0.0)},{format_ass_time(hook_end)},Hook,,0,0,0,,"
-            f"{{\\an5\\pos({pos_x},{hook_pos_y})\\fad(120,250)}}{wrapped_hook}"
+            f"{{\\fad(120,250)}}{wrapped_hook}"
         )
 
     # Word-by-word active-highlighted caption events (strictly non-overlapping, fixed line layout)
     groups = group_words_into_lines(remapped, words_per_line=words_per_line)
 
+    # Build a flat list of (group, active_idx, start_cs, raw_end_cs) in centiseconds
+    # so rounding in format_ass_time() can never create accidental overlaps.
     flat_events: list[tuple[list[dict[str, Any]], int, int, int]] = []
     for g_idx, group in enumerate(groups):
         for i, active_word in enumerate(group):
@@ -511,6 +379,7 @@ def generate_ass_subtitles(
             ev_end_cs = max(ev_start_cs + 1, int(round(raw_end_sec * 100)))
             flat_events.append((group, i, ev_start_cs, ev_end_cs))
 
+    # Enforce strict monotonic non-overlap between every consecutive caption event
     clamped_events: list[tuple[list[dict[str, Any]], int, int, int]] = []
     for idx, (group, active_i, start_cs, end_cs) in enumerate(flat_events):
         if idx > 0:
@@ -525,15 +394,35 @@ def generate_ass_subtitles(
             end_cs = start_cs + 1
         clamped_events.append((group, active_i, start_cs, end_cs))
 
-    # Effective visual font width matches shared frontend layout algorithm
-    max_chars_per_line = compute_max_chars_per_line(
-        out_w, font_size * tpl.css_metric_ratio, uppercase
-    )
+    # Pre-compute fixed explicit line break positions per group so libass never
+    # toggles between 1 line and 2 lines when the active word highlights.
+    usable_width_px = 1080 - 140  # PlayResX minus MarginL + MarginR
+    avg_char_factor = 0.66 if uppercase else 0.54
+    max_chars_per_line = max(8, int(usable_width_px / max(1.0, tpl.font_size * avg_char_factor)))
+
+    def _layout_group_lines(group: list[dict[str, Any]]) -> list[list[tuple[int, str]]]:
+        rendered: list[list[tuple[int, str]]] = []
+        cur_line: list[tuple[int, str]] = []
+        cur_len = 0
+        for j, w in enumerate(group):
+            raw_text = w["text"].upper() if uppercase else w["text"]
+            needed = len(raw_text) + (1 if cur_line else 0)
+            if cur_line and cur_len + needed > max_chars_per_line:
+                rendered.append(cur_line)
+                cur_line = [(j, raw_text)]
+                cur_len = len(raw_text)
+            else:
+                cur_line.append((j, raw_text))
+                cur_len += needed
+        if cur_line:
+            rendered.append(cur_line)
+        return rendered
+
+    # Cache per-group layout keyed by id(group)
     group_layouts: dict[int, list[list[tuple[int, str]]]] = {
-        id(g): layout_group_lines(g, uppercase, max_chars_per_line) for g in groups
+        id(g): _layout_group_lines(g) for g in groups
     }
 
-    pos_tag = f"\\an5\\pos({pos_x},{pos_y})"
     for group, active_i, start_cs, end_cs in clamped_events:
         ass_lines: list[str] = []
         for line_items in group_layouts[id(group)]:
@@ -548,11 +437,14 @@ def generate_ass_subtitles(
                             f"\\t(0,110,\\fscx100\\fscy100)}}{safe_text}"
                         )
                     else:
-                        pulse_bord = round(outline_w + 1.8 * base_scale, 1)
+                        # Color + subtle border pulse without changing glyph width,
+                        # preventing horizontal jitter and line-wrap flicker.
+                        base_bord = tpl.outline_width
+                        pulse_bord = round(base_bord + 1.8, 1)
                         parts.append(
                             f"{{\\c{highlight_ass}\\bord{pulse_bord}"
-                            f"\\t(0,110,\\bord{outline_w})}}{safe_text}"
-                            f"{{\\c{primary_ass}\\bord{outline_w}}}"
+                            f"\\t(0,110,\\bord{base_bord})}}{safe_text}"
+                            f"{{\\c{primary_ass}\\bord{base_bord}}}"
                         )
                 else:
                     parts.append(safe_text)
@@ -560,7 +452,7 @@ def generate_ass_subtitles(
 
         text_payload = r"\N".join(ass_lines)
         lines.append(
-            f"Dialogue: 1,{format_ass_time(start_cs / 100.0)},{format_ass_time(end_cs / 100.0)},Caption,,0,0,0,,{{{pos_tag}}}{text_payload}"
+            f"Dialogue: 1,{format_ass_time(start_cs / 100.0)},{format_ass_time(end_cs / 100.0)},Caption,,0,0,0,,{text_payload}"
         )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)

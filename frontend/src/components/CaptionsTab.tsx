@@ -1,76 +1,61 @@
 import { useMemo } from "react";
-import { Eye, EyeOff, Plus, RotateCcw, Sparkles, Type } from "lucide-react";
-import { api } from "../api";
+import { Eye, EyeOff, RotateCcw, Type } from "lucide-react";
 import { CAPTION_TEMPLATES, getCaptionTemplate } from "../constants/captionTemplates";
 import { formatTime } from "../constants/defaults";
-import type { CaptionOverride, ClipModel, EditedWord, WordToken } from "../types";
-import { getEditableWordsForClip } from "../utils/captionLayout";
+import type { CaptionOverride, ClipModel, WordToken } from "../types";
 
 interface Props {
   clip: ClipModel;
   words: WordToken[];
   currentTime: number;
-  onPatch: (patch: Partial<ClipModel>) => void;
+  onSelectTemplate: (templateId: string) => void;
+  onUpdateOverrides: (overrides: CaptionOverride) => void;
   onSeek: (time: number) => void;
 }
 
-export function CaptionsTab({ clip, words, currentTime, onPatch, onSeek }: Props) {
+export function CaptionsTab({
+  clip,
+  words,
+  currentTime,
+  onSelectTemplate,
+  onUpdateOverrides,
+  onSeek,
+}: Props) {
   const activeTemplate = getCaptionTemplate(clip.caption_template_id);
-  const editableWords = useMemo(() => getEditableWordsForClip(clip, words), [clip, words]);
+  const clipWords = useMemo(
+    () =>
+      words.filter((w) => {
+        const mid = (w.start + w.end) / 2;
+        return mid >= clip.start_time && mid <= clip.end_time;
+      }),
+    [words, clip.start_time, clip.end_time]
+  );
+
   const overrides = clip.caption_overrides;
+  const hiddenSet = useMemo(() => new Set(overrides.hidden_word_ids ?? []), [overrides.hidden_word_ids]);
+
+  const updateWordText = (wordId: number, newText: string) => {
+    const nextTexts = { ...(overrides.word_texts ?? {}) };
+    nextTexts[String(wordId)] = newText;
+    onUpdateOverrides({ ...overrides, word_texts: nextTexts });
+  };
+
+  const toggleWordHidden = (wordId: number) => {
+    const nextHidden = new Set(overrides.hidden_word_ids ?? []);
+    if (nextHidden.has(wordId)) nextHidden.delete(wordId);
+    else nextHidden.add(wordId);
+    onUpdateOverrides({ ...overrides, hidden_word_ids: Array.from(nextHidden) });
+  };
+
+  const resetEdits = () => {
+    onUpdateOverrides({ word_texts: {}, hidden_word_ids: [], uppercase: null, words_per_line: null });
+  };
 
   const uppercase =
     overrides.uppercase !== null && overrides.uppercase !== undefined
       ? overrides.uppercase
       : activeTemplate.uppercase;
   const wordsPerLine = overrides.words_per_line ?? activeTemplate.wordsPerLine;
-
-  const updateWord = (id: string, patch: Partial<EditedWord>) => {
-    const next = editableWords.map((w) => (w.id === id ? { ...w, ...patch } : w));
-    onPatch({ edited_words: next });
-  };
-
-  const addWordAtPlayhead = () => {
-    const start = Math.max(clip.start_time, Math.min(clip.end_time - 0.5, currentTime));
-    const end = Math.min(clip.end_time, start + 0.8);
-    const added: EditedWord = {
-      id: `custom_${Date.now()}`,
-      start: Number(start.toFixed(3)),
-      end: Number(Math.max(start + 0.25, end).toFixed(3)),
-      text: "missed",
-      hidden: false,
-      is_custom: true,
-    };
-    const next = [...editableWords, added].sort((a, b) => a.start - b.start);
-    onPatch({ edited_words: next });
-  };
-
-  const handleCleanFillers = async () => {
-    try {
-      const res = await api.cleanFillers(clip.id);
-      if (res.hide_word_ids.length === 0) return;
-      const toHide = new Set(res.hide_word_ids);
-      const next = editableWords.map((w) => (toHide.has(String(w.id)) ? { ...w, hidden: true } : w));
-      onPatch({ edited_words: next });
-    } catch {
-      // ignore
-    }
-  };
-
-  const resetEdits = () => {
-    const cleanOverrides: CaptionOverride = {
-      word_texts: {},
-      hidden_word_ids: [],
-      uppercase: null,
-      words_per_line: null,
-    };
-    onPatch({
-      edited_words: null,
-      caption_overrides: cleanOverrides,
-      caption_scale: 1.0,
-      caption_y_pct: activeTemplate.defaultYPct,
-    });
-  };
 
   return (
     <div className="space-y-5">
@@ -88,12 +73,7 @@ export function CaptionsTab({ clip, words, currentTime, onPatch, onSeek }: Props
             return (
               <button
                 key={tpl.id}
-                onClick={() =>
-                  onPatch({
-                    caption_template_id: tpl.id,
-                    caption_y_pct: tpl.defaultYPct,
-                  })
-                }
+                onClick={() => onSelectTemplate(tpl.id)}
                 className={`rounded-xl border p-2.5 text-left transition ${
                   selected
                     ? "border-violet-500 bg-violet-500/15"
@@ -123,44 +103,12 @@ export function CaptionsTab({ clip, words, currentTime, onPatch, onSeek }: Props
         </div>
       </div>
 
-      {/* Size, Position & Format Sliders */}
+      {/* Formatting Controls */}
       <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3 space-y-3">
-        <div>
-          <div className="flex items-center justify-between text-xs mb-1">
-            <span className="text-zinc-300">Caption Size</span>
-            <span className="font-mono text-violet-300">{(clip.caption_scale ?? 1).toFixed(2)}×</span>
-          </div>
-          <input
-            type="range"
-            min={0.6}
-            max={1.6}
-            step={0.05}
-            value={clip.caption_scale ?? 1}
-            onChange={(e) => onPatch({ caption_scale: parseFloat(e.target.value) })}
-            className="w-full"
-          />
-        </div>
-
-        <div>
-          <div className="flex items-center justify-between text-xs mb-1">
-            <span className="text-zinc-300">Vertical Position</span>
-            <span className="font-mono text-cyan-300">{Math.round(clip.caption_y_pct ?? 78)}%</span>
-          </div>
-          <input
-            type="range"
-            min={15}
-            max={90}
-            step={1}
-            value={clip.caption_y_pct ?? 78}
-            onChange={(e) => onPatch({ caption_y_pct: parseFloat(e.target.value) })}
-            className="w-full"
-          />
-        </div>
-
         <div className="flex items-center justify-between">
           <span className="text-xs text-zinc-300">Uppercase</span>
           <button
-            onClick={() => onPatch({ caption_overrides: { ...overrides, uppercase: !uppercase } })}
+            onClick={() => onUpdateOverrides({ ...overrides, uppercase: !uppercase })}
             className={`w-10 h-5 rounded-full transition relative ${
               uppercase ? "bg-violet-600" : "bg-zinc-700"
             }`}
@@ -172,7 +120,6 @@ export function CaptionsTab({ clip, words, currentTime, onPatch, onSeek }: Props
             />
           </button>
         </div>
-
         <div>
           <div className="flex items-center justify-between text-xs mb-1">
             <span className="text-zinc-300">Words per line</span>
@@ -183,9 +130,7 @@ export function CaptionsTab({ clip, words, currentTime, onPatch, onSeek }: Props
             min={1}
             max={6}
             value={wordsPerLine}
-            onChange={(e) =>
-              onPatch({ caption_overrides: { ...overrides, words_per_line: Number(e.target.value) } })
-            }
+            onChange={(e) => onUpdateOverrides({ ...overrides, words_per_line: Number(e.target.value) })}
             className="w-full"
           />
         </div>
@@ -193,80 +138,62 @@ export function CaptionsTab({ clip, words, currentTime, onPatch, onSeek }: Props
 
       {/* Word-by-Word Editor */}
       <div className="space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
-            Words ({editableWords.length})
+            Rewrite Captions ({clipWords.length})
           </h3>
-          <div className="flex items-center gap-1.5">
-            <button
-              onClick={() => void handleCleanFillers()}
-              title="Auto-hide um/uh/stutters"
-              className="flex items-center gap-1 rounded-md bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] text-emerald-300 hover:bg-emerald-500/25"
-            >
-              <Sparkles className="w-2.5 h-2.5" />
-              Fillers
-            </button>
-            <button
-              onClick={addWordAtPlayhead}
-              title="Add a missed word at current playhead"
-              className="flex items-center gap-1 rounded-md bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] text-amber-200 hover:bg-amber-500/25"
-            >
-              <Plus className="w-2.5 h-2.5" />
-              Add
-            </button>
-            <button
-              onClick={resetEdits}
-              title="Reset captions back to original Whisper transcript"
-              className="text-zinc-400 hover:text-white p-0.5"
-            >
-              <RotateCcw className="w-3 h-3" />
-            </button>
-          </div>
+          <button
+            onClick={resetEdits}
+            className="flex items-center gap-1 text-[11px] text-zinc-400 hover:text-white transition"
+          >
+            <RotateCcw className="w-3 h-3" />
+            Reset
+          </button>
         </div>
+        <p className="text-[11px] text-zinc-500">
+          Fix any misheard word below. Click a timestamp to jump the preview.
+        </p>
 
-        {editableWords.length === 0 ? (
+        {clipWords.length === 0 ? (
           <div className="rounded-xl border border-dashed border-zinc-800 p-4 text-center text-xs text-zinc-500">
-            No caption words yet. Click <strong>Add</strong> to insert one at the playhead.
+            No spoken words detected in this clip range.
           </div>
         ) : (
-          <div className="space-y-1.5 max-h-[300px] overflow-y-auto pr-1">
-            {editableWords.map((w) => {
+          <div className="space-y-1.5 max-h-[340px] overflow-y-auto pr-1">
+            {clipWords.map((w) => {
+              const hidden = hiddenSet.has(w.id);
+              const val = overrides.word_texts?.[String(w.id)] ?? w.text;
               const isNow = currentTime >= w.start && currentTime <= w.end;
+
               return (
                 <div
                   key={w.id}
-                  className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 transition ${
+                  className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 transition ${
                     isNow
                       ? "border-violet-500/70 bg-violet-500/10"
-                      : w.hidden
-                      ? "border-zinc-800/50 bg-zinc-900/20 opacity-45"
+                      : hidden
+                      ? "border-zinc-800/50 bg-zinc-900/20 opacity-50"
                       : "border-zinc-800/80 bg-zinc-900/50"
                   }`}
                 >
                   <button
                     onClick={() => onSeek(w.start)}
-                    className="font-mono text-[10px] text-zinc-400 hover:text-cyan-300 shrink-0 w-11 text-left"
-                    title="Jump preview to this word"
+                    className="font-mono text-[10px] text-zinc-400 hover:text-cyan-300 shrink-0 w-12 text-left"
                   >
                     {formatTime(w.start, true)}
                   </button>
                   <input
-                    value={w.text}
-                    onChange={(e) => updateWord(w.id, { text: e.target.value })}
-                    disabled={!!w.hidden}
-                    className="flex-1 min-w-0 bg-transparent text-xs text-white focus:outline-none focus:bg-zinc-950 rounded px-1.5 py-0.5"
+                    value={val}
+                    onChange={(e) => updateWordText(w.id, e.target.value)}
+                    disabled={hidden}
+                    className="flex-1 min-w-0 bg-transparent text-sm text-white focus:outline-none focus:bg-zinc-950 rounded px-1.5 py-0.5"
                   />
-                  {w.is_custom && (
-                    <span className="text-[9px] rounded bg-amber-500/20 text-amber-300 px-1">
-                      +
-                    </span>
-                  )}
                   <button
-                    onClick={() => updateWord(w.id, { hidden: !w.hidden })}
-                    title={w.hidden ? "Restore word" : "Hide word"}
+                    onClick={() => toggleWordHidden(w.id)}
+                    title={hidden ? "Restore word" : "Hide word from captions"}
                     className="text-zinc-500 hover:text-white p-0.5 shrink-0"
                   >
-                    {w.hidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    {hidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                   </button>
                 </div>
               );

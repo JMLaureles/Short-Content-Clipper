@@ -36,36 +36,6 @@ export interface CaptionOverride {
   words_per_line?: number | null;
 }
 
-export interface EditedWord {
-  id: string;
-  start: number;
-  end: number;
-  text: string;
-  hidden?: boolean;
-  is_custom?: boolean;
-}
-
-export interface SocialMetadata {
-  title: string;
-  description: string;
-  hashtags: string[];
-}
-
-export interface AIEditProposal {
-  summary: string;
-  new_title?: string | null;
-  new_hook_text?: string | null;
-  hook_enabled?: boolean | null;
-  new_start_time?: number | null;
-  new_end_time?: number | null;
-  new_segments?: TimeSegment[] | null;
-  caption_template_id?: string | null;
-  caption_scale?: number | null;
-  caption_y_pct?: number | null;
-  word_updates: Record<string, string>;
-  hide_word_ids: string[];
-}
-
 export interface ClipModel {
   id: string;
   project_id: string;
@@ -78,18 +48,10 @@ export interface ClipModel {
   start_time: number;
   end_time: number;
   enabled: boolean;
-  aspect_preset: string;
-  output_width: number;
-  output_height: number;
   crop_mode: CropMode;
   crop_x: number;
-  crop_y: number;
   caption_template_id: string;
-  caption_scale: number;
-  caption_y_pct: number;
   caption_overrides: CaptionOverride;
-  edited_words: EditedWord[] | null;
-  social_meta: SocialMetadata | null;
   hook_enabled: boolean;
   hook_duration: number;
   auto_trim_pauses: boolean;

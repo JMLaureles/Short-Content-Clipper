@@ -10,35 +10,22 @@ from ..models import ClipModel, ProjectModel, TimeSegment, WordToken
 from .captions import compute_effective_segments, escape_ffmpeg_filter_path, generate_ass_subtitles
 
 
-def _even_dim(val: int) -> int:
-    n = max(320, min(3840, int(val)))
-    return n - (n % 2)
-
-
-def _build_reframe_filter(
-    crop_mode: str,
-    crop_x: float,
-    crop_y: float = 0.0,
-    out_w: int = 1080,
-    out_h: int = 1920,
-) -> str:
-    """Return FFmpeg filter fragment producing exact out_w x out_h video."""
-    w = _even_dim(out_w)
-    h = _even_dim(out_h)
-    nx = (max(-1.0, min(1.0, float(crop_x))) + 1.0) / 2.0
-    ny = (max(-1.0, min(1.0, float(crop_y))) + 1.0) / 2.0
+def _build_reframe_filter(crop_mode: str, crop_x: float) -> str:
+    """Return FFmpeg filter fragment producing 1080x1920 vertical video."""
+    # crop_x in [-1.0, 1.0]: -1 left, 0 center, +1 right
+    offset_norm = (max(-1.0, min(1.0, float(crop_x))) + 1.0) / 2.0
     if crop_mode == "blur":
         return (
             "split=2[bg][fg];"
-            f"[bg]scale={w}:{h}:force_original_aspect_ratio=increase,"
-            f"crop={w}:{h},boxblur=25:5,eq=brightness=-0.12[bg_blur];"
-            f"[fg]scale={w}:{h}:force_original_aspect_ratio=decrease[fg_fit];"
+            "[bg]scale=1080:1920:force_original_aspect_ratio=increase,"
+            "crop=1080:1920,boxblur=25:5,eq=brightness=-0.12[bg_blur];"
+            "[fg]scale=1080:1920:force_original_aspect_ratio=decrease[fg_fit];"
             "[bg_blur][fg_fit]overlay=(W-w)/2:(H-h)/2,setsar=1"
         )
-    # Fill & crop with both horizontal (crop_x) and vertical (crop_y) pan
+    # Default: vertical crop filling 1080x1920 with horizontal framing pan
     return (
-        f"scale={w}:{h}:force_original_aspect_ratio=increase,"
-        f"crop={w}:{h}:'(iw-{w})*{nx:.4f}':'(ih-{h})*{ny:.4f}',setsar=1"
+        "scale=1080:1920:force_original_aspect_ratio=increase,"
+        f"crop=1080:1920:'(iw-1080)*{offset_norm:.4f}':'(ih-1920)/2',setsar=1"
     )
 
 
@@ -62,24 +49,14 @@ def export_clip_mp4(
     if total_duration <= 0.1:
         raise RuntimeError("Clip duration is too short to export.")
 
-    out_w = _even_dim(clip.output_width)
-    out_h = _even_dim(clip.output_height)
-
     ass_path = settings.subtitles_dir / f"{clip.id}.ass"
-    generate_ass_subtitles(
-        clip,
-        words,
-        ass_path,
-        effective_segments=effective_segments,
-        output_width=out_w,
-        output_height=out_h,
-    )
+    generate_ass_subtitles(clip, words, ass_path, effective_segments=effective_segments)
     escaped_ass = escape_ffmpeg_filter_path(ass_path)
 
     output_path = settings.exports_dir / f"{project.id}_{clip.id}.mp4"
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    reframe_expr = _build_reframe_filter(clip.crop_mode, clip.crop_x, clip.crop_y, out_w, out_h)
+    reframe_expr = _build_reframe_filter(clip.crop_mode, clip.crop_x)
 
     if len(effective_segments) == 1:
         seg = effective_segments[0]

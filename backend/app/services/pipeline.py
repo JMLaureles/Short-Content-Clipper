@@ -152,14 +152,15 @@ async def run_processing_pipeline(project_id: str, job_id: str) -> None:
                 def stt_progress(pct: float, msg: str) -> None:
                     _emit(job_id, stage="transcribe", progress=32 + pct * 0.38, message=msg)
 
-                transcript = await asyncio.to_thread(
-                    transcribe_audio,
-                    audio_path,
-                    project_id,
-                    project.duration,
-                    stt_progress,
-                )
-                db.save_transcript(transcript)
+                #transcript = await asyncio.to_thread( come back
+                #    transcribe_audio,
+                #    audio_path,
+                #    project_id,
+                #    project.duration,
+                #    stt_progress,
+                #)
+                transcript = None
+                #db.save_transcript(transcript)
             else:
                 from ..models import TranscriptData
 
@@ -174,7 +175,22 @@ async def run_processing_pipeline(project_id: str, job_id: str) -> None:
             message=f"Analyzing transcript with {project.provider} ({project.model})...",
         )
         suggestions: list[ClipSuggestion] = []
-        if transcript.segments:
+        #if transcript.segments: come back
+        #    detector = create_detector(project.provider, project.model)
+        #    suggestions = await detector.analyze(
+        #        transcript_segments=transcript.segments,
+        #        words=transcript.words,
+        #        video_duration=project.duration,
+        #        user_prompt=project.prompt,
+        #        mode=project.mode,
+        #        min_duration=project.min_duration,
+        #        max_duration=project.max_duration,
+        #        max_clips=project.max_clips,
+        #    )
+        suggestions: list[ClipSuggestion] = []
+
+# Skip AI highlight detection when transcription is disabled.
+        if transcript and transcript.segments:
             detector = create_detector(project.provider, project.model)
             suggestions = await detector.analyze(
                 transcript_segments=transcript.segments,
