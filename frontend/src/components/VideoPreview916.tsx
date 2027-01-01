@@ -18,6 +18,12 @@ import {
 } from "../utils/hookTransformOverrides";
 import { retainActivePlacementOverrides } from "../utils/placementOverrides";
 import { selectionForPointerDown } from "../utils/selection";
+import {
+  ASSET_AUDIO_DRAG_TYPE,
+  ASSET_DRAG_TYPE,
+  getDraggedAssetId,
+  normalizedCanvasPoint,
+} from "../utils/assetDragDrop";
 import { formatTime } from "../constants/defaults";
 import type { AssetPlacementModel, ClipModel, WordToken } from "../types";
 
@@ -46,6 +52,8 @@ interface Props {
   onUpdateClip?: (patch: Partial<ClipModel>) => void | Promise<void>;
   selectedIds?: Set<string>;
   onSelectionChange?: (ids: Set<string>) => void;
+  onAssetDrop?: (assetId: string, x: number, y: number) => void;
+  onContextMenu?: (event: React.MouseEvent, selectionId?: string | null) => void;
 }
 
 interface DisplayWord {
@@ -130,6 +138,8 @@ export function VideoPreview916({
   onUpdateClip,
   selectedIds,
   onSelectionChange,
+  onAssetDrop,
+  onContextMenu,
 }: Props) {
   const template = getCaptionTemplate(clip?.caption_template_id ?? "hormozi_pop");
   const [zoom, setZoom] = useState(1);
@@ -138,6 +148,7 @@ export function VideoPreview916({
   const [isDraggingPan, setIsDraggingPan] = useState(false);
   const [previewAreaSize, setPreviewAreaSize] = useState({ width: 0, height: 0 });
   const [canvasHeight, setCanvasHeight] = useState(0);
+  const [canvasDropValidity, setCanvasDropValidity] = useState<"valid" | "invalid" | null>(null);
   const didDragRef = useRef(false);
   const previewAreaRef = useRef<HTMLDivElement>(null);
   const outputCanvasRef = useRef<HTMLDivElement>(null);
@@ -569,11 +580,46 @@ export function VideoPreview916({
       >
         <div
           ref={outputCanvasRef}
+          onDragOver={(event) => {
+            if (!Array.from(event.dataTransfer.types).includes(ASSET_DRAG_TYPE)) return;
+            event.preventDefault();
+            const isAudio = Array.from(event.dataTransfer.types).includes(ASSET_AUDIO_DRAG_TYPE);
+            event.dataTransfer.dropEffect = isAudio ? "none" : "copy";
+            setCanvasDropValidity(isAudio ? "invalid" : "valid");
+          }}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              setCanvasDropValidity(null);
+            }
+          }}
+          onDrop={(event) => {
+            const assetId = getDraggedAssetId(event.dataTransfer);
+            if (!assetId) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setCanvasDropValidity(null);
+            const bounds = event.currentTarget.getBoundingClientRect();
+            const point = normalizedCanvasPoint(event.clientX, event.clientY, bounds);
+            onAssetDrop?.(assetId, point.x, point.y);
+          }}
+          onContextMenu={(event) => {
+            const target = event.target;
+            const selectable = target instanceof Element
+              ? target.closest<HTMLElement>("[data-selection-id]")
+              : null;
+            onContextMenu?.(event, selectable?.dataset.selectionId ?? null);
+          }}
           onClick={(event) => {
             if (panMode || didDragRef.current) return;
             if (event.target === event.currentTarget) onSelectionChange?.(new Set());
           }}
-          className={`relative h-full max-h-full max-w-full rounded-2xl overflow-hidden bg-black border border-zinc-800 shadow-[0_20px_60px_rgba(0,0,0,0.65)] ${
+          className={`relative h-full max-h-full max-w-full rounded-2xl overflow-hidden bg-black border shadow-[0_20px_60px_rgba(0,0,0,0.65)] ${
+            canvasDropValidity === "invalid"
+              ? "border-rose-400 ring-2 ring-rose-500/50"
+              : canvasDropValidity === "valid"
+                ? "border-emerald-300 ring-2 ring-emerald-500/40"
+                : "border-zinc-800"
+          } ${
             panMode ? (isDraggingPan ? "cursor-grabbing" : "cursor-grab") : "cursor-pointer"
           }`}
           data-testid="caption-output-canvas"
@@ -612,6 +658,7 @@ export function VideoPreview916({
           return displayPlacement.asset_type === "image" ? (
             <div
               key={placement.id}
+              data-selection-id={`placement:${placement.id}`}
               onPointerDown={(event) => startCanvasObjectDrag(event, displayPlacement)}
               onClick={(event) => event.stopPropagation()}
               className={`absolute z-[15] cursor-move ${
@@ -641,6 +688,7 @@ export function VideoPreview916({
           ) : placement.asset_type === "footage" ? (
             <div
               key={placement.id}
+              data-selection-id={`placement:${placement.id}`}
               onPointerDown={(event) => startCanvasObjectDrag(event, displayPlacement)}
               onClick={(event) => event.stopPropagation()}
               className={`absolute z-[15] cursor-move ${
@@ -696,6 +744,7 @@ export function VideoPreview916({
         {/* Hook Text Overlay */}
         {showHook && clip && (
           <div
+            data-selection-id={`hook:${clip.id}`}
             onPointerDown={(event) => startHookDrag(event)}
             onClick={(event) => event.stopPropagation()}
             className={`absolute z-30 flex cursor-move justify-center rounded-lg bg-black/80 px-3 py-1.5 text-center shadow-xl border border-white/10 ${

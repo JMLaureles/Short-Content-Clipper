@@ -190,3 +190,26 @@ Inspect the existing segment, clip, caption, and history structures first. Imple
 - Placement creation allocates the lowest non-overlapping type-compatible track.
 - Hook text supports independent source timing, visibility, track ID, normalized position/size, and rotation.
 - Active image/footage placements and hook text support direct canvas drag and bottom-right resize; numeric controls remain available.
+
+## v2.1 Phase D — Asset Browser and Editing Commands
+
+### Requirements
+
+- Provide a project asset browser with grid/list views, filename/type/duration and available media metadata, image/video thumbnails with type-icon fallbacks, audio/video/image preview, and practical search/type filters.
+- Keep source video and project footage, images, and audio distinct. Asset records remain source-media references; timeline placements are the editable objects.
+- Allow dragging a project asset to the output canvas or timeline. Show valid/invalid target feedback, map canvas drops to normalized output-canvas coordinates and timeline drops to source time, and reject incompatible typed tracks with a visible message.
+- Reuse the existing project-asset and placement APIs and automatic track allocator. Preserve a valid track where possible; when a requested base track is occupied, safely allocate another track or surface the API rejection.
+- Provide shared editor commands for copy, cut, paste, duplicate, delete, undo, redo, select all, and clear selection. Support clips, caption cues, asset placements, and hook text within the current clip/hook data model.
+- Use context menus on supported timeline/canvas objects. Shortcuts must not fire while the user is editing text or a form field.
+- Keep copy/cut/paste/duplicate and asset-placement changes undoable in the current editor session. Do not copy or delete source asset files through editing commands; copy/cut operates on timeline objects/placements.
+- Preserve source-time and output-canvas coordinate distinctions. Pasting places items at the playhead; duplicate uses a conservative 0.5-second source-time offset when available.
+
+### Acceptance
+
+- Browser grid/list, search, type filters, metadata, preview, and fallback icons operate without changing project data.
+- Image/footage assets can be dropped at a visible canvas location; audio drops on canvas are rejected with clear feedback.
+- Assets dropped on a matching timeline lane are placed at the pointer's source time. Mismatched lanes are rejected; occupied tracks are reassigned safely or produce a clear error.
+- Timeline and canvas selection use one shared selection set; normal and Shift selection remain consistent.
+- Copy/cut/paste/duplicate/delete work for supported objects. Multi-caption deletion is persisted in one caption update. Clip-plus-hook deletion avoids redundant hook writes.
+- Undo/redo persist the supported clip, caption, hook, and placement changes. Shortcuts and context menus invoke the same command paths and do not hijack editable controls.
+- Automated tests, TypeScript check, production build, backend suite, and diff validation pass. Live browser checks cover asset preview/drop and representative editing commands before this phase is marked complete.

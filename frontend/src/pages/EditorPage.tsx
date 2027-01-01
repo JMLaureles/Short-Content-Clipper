@@ -2,13 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ClipboardCheck,
+  ClipboardCopy,
+  ClipboardPaste,
+  CopyPlus,
   Download,
+  Eraser,
   Loader2,
   Palette,
   Redo2,
   RefreshCw,
   Scissors,
+  ListChecks,
   Settings,
+  Trash2,
   Type,
   Undo2,
 } from "lucide-react";
@@ -23,6 +29,7 @@ import { getOutputDimensionError, OutputDimensionsControl } from "../components/
 import { StyleTab } from "../components/StyleTab";
 import { TimelineWorkArea } from "../components/TimelineWorkArea";
 import { VideoPreview916 } from "../components/VideoPreview916";
+import { insertionTime, partitionEditorSelection } from "../utils/editorCommands";
 import type {
   CaptionCue,
   AssetPlacementModel,
@@ -44,11 +51,25 @@ interface Props {
 interface EditorSnapshot {
   clips: ClipModel[];
   caption_cues: CaptionCue[];
+  asset_placements: AssetPlacementModel[];
 }
 
 interface EditorHistoryEntry {
   before: EditorSnapshot;
   after: EditorSnapshot;
+}
+
+interface EditorClipboard {
+  clips: ClipModel[];
+  captions: CaptionCue[];
+  placements: AssetPlacementModel[];
+  hooks: ClipModel[];
+}
+
+interface EditorContextMenu {
+  x: number;
+  y: number;
+  selectionIds: string[];
 }
 
 function snapshotEditor(data: ProjectDetailResponse): EditorSnapshot {
@@ -63,6 +84,7 @@ function snapshotEditor(data: ProjectDetailResponse): EditorSnapshot {
       },
     })),
     caption_cues: data.caption_cues.map((cue) => ({ ...cue })),
+    asset_placements: data.asset_placements.map((placement) => ({ ...placement })),
   };
 }
 
@@ -121,8 +143,11 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
   const [assetMessage, setAssetMessage] = useState<string | null>(null);
   const [assetBusy, setAssetBusy] = useState(false);
   const [historyBusy, setHistoryBusy] = useState(false);
+  const [commandBusy, setCommandBusy] = useState(false);
   const [, setHistoryVersion] = useState(0);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [clipboardVersion, setClipboardVersion] = useState(0);
+  const [contextMenu, setContextMenu] = useState<EditorContextMenu | null>(null);
 
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [exportJob, setExportJob] = useState<JobModel | null>(null);
@@ -143,6 +168,8 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
     past: [],
     future: [],
   });
+  const clipboardRef = useRef<EditorClipboard | null>(null);
+  const commandBusyRef = useRef(false);
 
   useEffect(() => {
     dataRef.current = data;
@@ -232,6 +259,47 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
       if (!current) return;
 
       await api.updateCaptionCues(projectId, snapshot.caption_cues);
+      const targetPlacementIds = new Set(snapshot.asset_placements.map((placement) => placement.id));
+      for (const placement of current.asset_placements) {
+        if (!targetPlacementIds.has(placement.id)) {
+          await api.deleteAssetPlacement(projectId, placement.id);
+        }
+      }
+      const currentPlacementIds = new Set(current.asset_placements.map((placement) => placement.id));
+      for (const placement of snapshot.asset_placements) {
+        if (currentPlacementIds.has(placement.id)) {
+          await api.updateAssetPlacement(projectId, placement.id, {
+            start_time: placement.start_time,
+            end_time: placement.end_time,
+            asset_start_time: placement.asset_start_time,
+            volume: placement.volume,
+            canvas_x: placement.canvas_x,
+            canvas_y: placement.canvas_y,
+            canvas_width: placement.canvas_width,
+            canvas_height: placement.canvas_height,
+            opacity: placement.opacity,
+            enabled: placement.enabled,
+            track_id: placement.track_id ?? 0,
+          });
+        } else {
+          const restoredPlacement = await api.createAssetPlacement(projectId, {
+            asset_id: placement.asset_id,
+            start_time: placement.start_time,
+            end_time: placement.end_time,
+            asset_start_time: placement.asset_start_time,
+            volume: placement.volume,
+            canvas_x: placement.canvas_x,
+            canvas_y: placement.canvas_y,
+            canvas_width: placement.canvas_width,
+            canvas_height: placement.canvas_height,
+            opacity: placement.opacity,
+            track_id: 0,
+          });
+          if (!placement.enabled) {
+            await api.updateAssetPlacement(projectId, restoredPlacement.id, { enabled: false });
+          }
+        }
+      }
       const targetIds = new Set(snapshot.clips.map((clip) => clip.id));
       for (const clip of current.clips) {
         if (!targetIds.has(clip.id)) await api.deleteClip(clip.id);
@@ -271,7 +339,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
 
   const applyHistory = useCallback(
     async (direction: "undo" | "redo") => {
-      if (historyBusy) return;
+      if (historyBusy || commandBusyRef.current) return;
       const history = historyRef.current;
       const source = direction === "undo" ? history.past : history.future;
       const entry = source[source.length - 1];
@@ -295,6 +363,301 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
   const undoEdit = useCallback(() => void applyHistory("undo"), [applyHistory]);
   const redoEdit = useCallback(() => void applyHistory("redo"), [applyHistory]);
 
+  const commitEditorCommand = useCallback(
+    async (label: string, operation: () => Promise<string[] | void>) => {
+      if (commandBusyRef.current || historyBusy) return;
+      const beforeData = dataRef.current;
+      if (!beforeData) return;
+      const before = snapshotEditor(beforeData);
+      commandBusyRef.current = true;
+      setCommandBusy(true);
+      setSavingLabel(`${label}...`);
+      try {
+        const nextSelection = await operation();
+        const updated = await api.getProject(projectId);
+        dataRef.current = updated;
+        setData(updated);
+        recordEdit(before, snapshotEditor(updated));
+        setSelectedIds(new Set(nextSelection ?? []));
+        setActiveClipId((clipId) =>
+          updated.clips.some((clip) => clip.id === clipId)
+            ? clipId
+            : updated.clips[0]?.id ?? null
+        );
+        setSavingLabel(`${label} complete`);
+        setTimeout(
+          () => setSavingLabel((value) => value === `${label} complete` ? null : value),
+          1600
+        );
+      } catch (e) {
+        const message = e instanceof Error ? e.message : `${label} failed.`;
+        try {
+          const updated = await api.getProject(projectId);
+          dataRef.current = updated;
+          setData(updated);
+          recordEdit(before, snapshotEditor(updated));
+        } catch (refreshError) {
+          const refreshMessage =
+            refreshError instanceof Error ? refreshError.message : "Project refresh failed.";
+          setError(`${message} The project could not be refreshed: ${refreshMessage}`);
+        }
+        setSavingLabel(message);
+      } finally {
+        commandBusyRef.current = false;
+        setCommandBusy(false);
+      }
+    },
+    [historyBusy, projectId, recordEdit]
+  );
+
+  const copySelection = useCallback(
+    (ids: Iterable<string> = selectedIds, duplicateHookAsClip = false) => {
+      const current = dataRef.current;
+      if (!current) return;
+      const parts = partitionEditorSelection(ids);
+      const selectedClipIds = new Set(parts.clips);
+      const selectedClips = current.clips.filter((clip) => selectedClipIds.has(clip.id));
+      const selectedHooks = current.clips.filter(
+        (clip) => parts.hooks.includes(clip.id) && !selectedClipIds.has(clip.id)
+      );
+      const clips = duplicateHookAsClip
+        ? [...selectedClips, ...selectedHooks]
+        : selectedClips;
+      clipboardRef.current = {
+        clips: clips.map((clip) => ({
+          ...clip,
+          segments: clip.segments.map((segment) => ({ ...segment })),
+          caption_overrides: {
+            ...clip.caption_overrides,
+            word_texts: { ...clip.caption_overrides.word_texts },
+            hidden_word_ids: [...clip.caption_overrides.hidden_word_ids],
+          },
+        })),
+        captions: current.caption_cues
+          .filter((cue) => cue.id !== null && parts.captions.includes(cue.id))
+          .map((cue) => ({ ...cue })),
+        placements: current.asset_placements
+          .filter((placement) => parts.placements.includes(placement.id))
+          .map((placement) => ({ ...placement })),
+        hooks: duplicateHookAsClip ? [] : selectedHooks,
+      };
+      setClipboardVersion((version) => version + 1);
+    },
+    [selectedIds]
+  );
+
+  const selectableIds = useCallback(() => {
+    const current = dataRef.current;
+    if (!current) return [];
+    return [
+      ...current.clips.map((clip) => `clip:${clip.id}`),
+      ...current.clips
+        .filter((clip) => clip.hook_enabled && clip.hook_text.trim() && (clip.hook_visible ?? true))
+        .map((clip) => `hook:${clip.id}`),
+      ...current.caption_cues
+        .filter((cue): cue is CaptionCue & { id: number } => cue.id !== null)
+        .map((cue) => `caption:${cue.id}`),
+      ...current.asset_placements.map((placement) => `placement:${placement.id}`),
+    ];
+  }, []);
+
+  const deleteSelection = useCallback(
+    async (ids: Iterable<string> = selectedIds) => {
+      const current = dataRef.current;
+      if (!current) return;
+      const parts = partitionEditorSelection(ids);
+      const selectedClipIds = new Set(parts.clips);
+      const clipIdsToDelete = current.clips
+        .filter((clip) => selectedClipIds.has(clip.id))
+        .map((clip) => clip.id);
+      const placementIds = current.asset_placements
+        .filter((placement) => parts.placements.includes(placement.id))
+        .map((placement) => placement.id);
+      const captionIds = new Set(parts.captions);
+      const hookClipIds = current.clips
+        .filter((clip) => parts.hooks.includes(clip.id) && !selectedClipIds.has(clip.id))
+        .map((clip) => clip.id);
+      if (
+        clipIdsToDelete.length === 0 &&
+        placementIds.length === 0 &&
+        captionIds.size === 0 &&
+        hookClipIds.length === 0
+      ) {
+        setSelectedIds(new Set());
+        return;
+      }
+      await commitEditorCommand("Delete", async () => {
+        if (captionIds.size > 0) {
+          await api.updateCaptionCues(
+            projectId,
+            current.caption_cues.filter((cue) => cue.id === null || !captionIds.has(cue.id))
+          );
+        }
+        for (const placementId of placementIds) {
+          await api.deleteAssetPlacement(projectId, placementId);
+        }
+        for (const clipId of clipIdsToDelete) {
+          await api.deleteClip(clipId);
+        }
+        for (const clipId of hookClipIds) {
+          await api.updateClip(clipId, { hook_text: "", hook_enabled: false });
+        }
+      })
+    },
+    [commitEditorCommand, projectId, selectedIds]
+  );
+
+  const pasteSelection = useCallback(
+    async (duplicate = false) => {
+      const clipboard = clipboardRef.current;
+      const current = dataRef.current;
+      if (!clipboard || !current) return;
+      if (
+        clipboard.clips.length === 0 &&
+        clipboard.captions.length === 0 &&
+        clipboard.placements.length === 0 &&
+        clipboard.hooks.length === 0
+      ) return;
+
+      await commitEditorCommand(duplicate ? "Duplicate" : "Paste", async () => {
+        const nextSelection: string[] = [];
+        const shiftedCaptions: CaptionCue[] = [];
+        for (const clip of clipboard.clips) {
+          const itemDuration = clip.end_time - clip.start_time;
+          const requestedStart = duplicate ? clip.start_time + 0.5 : currentTime;
+          const start = insertionTime(current.project.duration, itemDuration, requestedStart);
+          const delta = start - clip.start_time;
+          const end = start + itemDuration;
+          const created = await api.createClip(projectId, {
+            title: `${clip.title} copy`,
+            start_time: start,
+            end_time: end,
+            hook_text: clip.hook_text,
+            caption_template_id: clip.caption_template_id,
+          });
+          const copy: ClipModel = {
+            ...clip,
+            id: created.id,
+            project_id: projectId,
+            layer_index: created.layer_index,
+            title: `${clip.title} copy`,
+            start_time: start,
+            end_time: end,
+            segments: clip.segments.map((segment) => ({
+              start: segment.start + delta,
+              end: segment.end + delta,
+            })),
+            hook_start_time: clip.hook_start_time === undefined
+              ? undefined
+              : clip.hook_start_time + delta,
+            hook_end_time: clip.hook_end_time === undefined
+              ? undefined
+              : clip.hook_end_time + delta,
+            export_path: null,
+            export_url: null,
+          };
+          await api.updateClip(created.id, clipUpdatePayload(copy));
+          nextSelection.push(`clip:${created.id}`);
+        }
+
+        const assetIds = new Set(current.assets.map((asset) => asset.id));
+        for (const placement of clipboard.placements) {
+          if (!assetIds.has(placement.asset_id)) {
+            throw new Error(`${placement.filename} is no longer available in this project.`);
+          }
+          const itemDuration = placement.end_time - placement.start_time;
+          const requestedStart = duplicate ? placement.start_time + 0.5 : currentTime;
+          const start = insertionTime(current.project.duration, itemDuration, requestedStart);
+          const created = await api.createAssetPlacement(projectId, {
+            asset_id: placement.asset_id,
+            start_time: start,
+            end_time: start + itemDuration,
+            asset_start_time: placement.asset_start_time,
+            volume: placement.volume,
+            canvas_x: placement.canvas_x,
+            canvas_y: placement.canvas_y,
+            canvas_width: placement.canvas_width,
+            canvas_height: placement.canvas_height,
+            opacity: placement.opacity,
+            track_id: 0,
+          });
+          nextSelection.push(`placement:${created.id}`);
+        }
+
+        for (const cue of clipboard.captions) {
+          const itemDuration = cue.end - cue.start;
+          const requestedStart = duplicate ? cue.start + 0.5 : currentTime;
+          const start = insertionTime(current.project.duration, itemDuration, requestedStart);
+          shiftedCaptions.push({
+            id: null,
+            start,
+            end: start + itemDuration,
+            text: cue.text,
+          });
+        }
+
+        for (const sourceHook of clipboard.hooks) {
+          const targetClip =
+            current.clips.find((clip) => clip.id === activeClipId) ?? current.clips[0];
+          if (!targetClip) throw new Error("Select a clip before pasting hook text.");
+          const hookDuration = Math.max(0.5, sourceHook.hook_duration);
+          const start = insertionTime(current.project.duration, hookDuration, currentTime);
+          const end = Math.min(current.project.duration, start + hookDuration);
+          await api.updateClip(targetClip.id, {
+            hook_text: sourceHook.hook_text,
+            hook_enabled: sourceHook.hook_enabled,
+            hook_visible: sourceHook.hook_visible,
+            hook_duration: end - start,
+            hook_start_time: start,
+            hook_end_time: end,
+            hook_track_id: sourceHook.hook_track_id,
+            hook_canvas_x: sourceHook.hook_canvas_x,
+            hook_canvas_y: sourceHook.hook_canvas_y,
+            hook_canvas_width: sourceHook.hook_canvas_width,
+            hook_canvas_height: sourceHook.hook_canvas_height,
+            hook_rotation: sourceHook.hook_rotation,
+          });
+          nextSelection.push(`hook:${targetClip.id}`);
+        }
+
+        if (shiftedCaptions.length > 0) {
+          const saved = await api.updateCaptionCues(projectId, [
+            ...current.caption_cues,
+            ...shiftedCaptions,
+          ]);
+          saved.slice(current.caption_cues.length).forEach((cue) => {
+            if (cue.id !== null) nextSelection.push(`caption:${cue.id}`);
+          });
+        }
+        return nextSelection;
+      });
+    },
+    [activeClipId, commitEditorCommand, currentTime, projectId]
+  );
+
+  const duplicateSelection = useCallback(() => {
+    copySelection(selectedIds, true);
+    void pasteSelection(true);
+  }, [copySelection, pasteSelection, selectedIds]);
+
+  const cutSelection = useCallback(() => {
+    copySelection();
+    void deleteSelection();
+  }, [copySelection, deleteSelection]);
+
+  const openContextMenu = useCallback(
+    (event: React.MouseEvent, selectionId?: string | null) => {
+      event.preventDefault();
+      let ids = new Set(selectedIds);
+      if (selectionId && !ids.has(selectionId)) {
+        ids = new Set([selectionId]);
+        setSelectedIds(ids);
+      }
+      setContextMenu({ x: event.clientX, y: event.clientY, selectionIds: [...ids] });
+    },
+    [selectedIds]
+  );
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       const target = event.target;
@@ -306,7 +669,16 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
         return;
       }
       if (event.key === "Escape") {
-        setSelectedIds(new Set());
+        if (contextMenu) setContextMenu(null);
+        else setSelectedIds(new Set());
+        return;
+      }
+      if (
+        (event.key === "Delete" || event.key === "Backspace") &&
+        selectedIds.size > 0
+      ) {
+        event.preventDefault();
+        void deleteSelection();
         return;
       }
       if (!(event.ctrlKey || event.metaKey)) return;
@@ -318,11 +690,37 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
       } else if (key === "y") {
         event.preventDefault();
         redoEdit();
+      } else if (key === "c") {
+        event.preventDefault();
+        copySelection();
+      } else if (key === "x") {
+        event.preventDefault();
+        cutSelection();
+      } else if (key === "v") {
+        event.preventDefault();
+        void pasteSelection();
+      } else if (key === "d") {
+        event.preventDefault();
+        duplicateSelection();
+      } else if (key === "a") {
+        event.preventDefault();
+        setSelectedIds(new Set(selectableIds()));
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [redoEdit, undoEdit, setSelectedIds]);
+  }, [
+    contextMenu,
+    copySelection,
+    cutSelection,
+    duplicateSelection,
+    pasteSelection,
+    redoEdit,
+    deleteSelection,
+    selectableIds,
+    selectedIds,
+    undoEdit,
+  ]);
 
   const commitClipPatch = useCallback((
     clipId: string,
@@ -688,16 +1086,31 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
     }
   };
 
-  const handlePlaceAsset = async (asset: ProjectAssetModel) => {
-    if (!data) return;
-    const start = Math.min(currentTime, data.project.duration);
-    const remaining = data.project.duration - start;
+  const handlePlaceAssetAt = async (
+    asset: ProjectAssetModel,
+    requestedStart: number,
+    point?: { x: number; y: number },
+    requestedTrackId?: number
+  ) => {
+    const currentData = dataRef.current;
+    if (!currentData) return;
+    if (point && asset.asset_type === "audio") {
+      setAssetMessage("Audio assets must be dropped on the timeline.");
+      return;
+    }
+    const start = Math.max(0, Math.min(requestedStart, currentData.project.duration));
+    const remaining = currentData.project.duration - start;
     const requestedDuration = asset.asset_type === "image" ? 5 : asset.duration;
     const end = start + Math.min(requestedDuration, remaining);
     if (end <= start) {
       setAssetMessage("There is no remaining source timeline at the current playhead.");
       return;
     }
+    const width = 0.3;
+    const height = 0.3;
+    const canvasX = point ? Math.max(0, Math.min(1 - width, point.x - width / 2)) : 0.35;
+    const canvasY = point ? Math.max(0, Math.min(1 - height, point.y - height / 2)) : 0.35;
+    const before = snapshotEditor(currentData);
     try {
       const placement = await api.createAssetPlacement(projectId, {
         asset_id: asset.id,
@@ -705,26 +1118,58 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
         end_time: Number(end.toFixed(2)),
         asset_start_time: 0,
         volume: 1,
-        canvas_x: 0.35,
-        canvas_y: 0.35,
-        canvas_width: 0.3,
-        canvas_height: 0.3,
+        canvas_x: canvasX,
+        canvas_y: canvasY,
+        canvas_width: width,
+        canvas_height: height,
         opacity: 1,
-        track_id: 0,
+        track_id: requestedTrackId ?? 0,
       });
-      setData((prev) =>
-        prev ? { ...prev, asset_placements: [...prev.asset_placements, placement] } : prev
+      const updated = {
+        ...currentData,
+        asset_placements: [...currentData.asset_placements, placement],
+      };
+      dataRef.current = updated;
+      setData(updated);
+      recordEdit(before, snapshotEditor(updated));
+      setSelectedIds(new Set([`placement:${placement.id}`]));
+      setAssetMessage(
+        requestedTrackId !== undefined && placement.track_id !== requestedTrackId
+          ? `That track was occupied; the asset was placed on track ${(placement.track_id ?? 0) + 1}.`
+          : null
       );
-      setAssetMessage(null);
     } catch (e) {
       setAssetMessage(e instanceof Error ? e.message : "Could not place the asset.");
     }
+  };
+
+  const handlePlaceAsset = (asset: ProjectAssetModel) =>
+    void handlePlaceAssetAt(asset, currentTime);
+
+  const handleTimelineAssetDrop = (assetId: string, time: number, trackId?: number) => {
+    const asset = dataRef.current?.assets.find((item) => item.id === assetId);
+    if (!asset) {
+      setAssetMessage("The dragged asset is no longer in this project.");
+      return;
+    }
+    void handlePlaceAssetAt(asset, time, undefined, trackId);
+  };
+
+  const handleCanvasAssetDrop = (assetId: string, x: number, y: number) => {
+    const asset = dataRef.current?.assets.find((item) => item.id === assetId);
+    if (!asset) {
+      setAssetMessage("The dragged asset is no longer in this project.");
+      return;
+    }
+    void handlePlaceAssetAt(asset, currentTime, { x, y });
   };
 
   const handlePlacementUpdate = async (
     placementId: string,
     patch: Partial<Pick<AssetPlacementModel, "start_time" | "end_time" | "asset_start_time" | "volume" | "canvas_x" | "canvas_y" | "canvas_width" | "canvas_height" | "opacity" | "enabled" | "track_id">>
   ) => {
+    const currentData = dataRef.current;
+    const before = currentData ? snapshotEditor(currentData) : null;
     const sequence = (placementSaveSequenceRef.current[placementId] ?? 0) + 1;
     placementSaveSequenceRef.current[placementId] = sequence;
     try {
@@ -734,16 +1179,18 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
         () => api.updateAssetPlacement(projectId, placementId, patch)
       );
       if (sequence !== placementSaveSequenceRef.current[placementId]) return;
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              asset_placements: prev.asset_placements.map((item) =>
-                item.id === placementId ? updated : item
-              ),
-            }
-          : prev
-      );
+      const latestData = dataRef.current;
+      if (latestData) {
+        const nextData = {
+          ...latestData,
+          asset_placements: latestData.asset_placements.map((item) =>
+            item.id === placementId ? updated : item
+          ),
+        };
+        dataRef.current = nextData;
+        setData(nextData);
+        if (before) recordEdit(before, snapshotEditor(nextData));
+      }
       setAssetMessage(null);
     } catch (e) {
       if (sequence !== placementSaveSequenceRef.current[placementId]) throw e;
@@ -754,16 +1201,19 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
   };
 
   const handlePlacementDelete = async (placementId: string) => {
+    const currentData = dataRef.current;
+    const before = currentData ? snapshotEditor(currentData) : null;
     try {
       await api.deleteAssetPlacement(projectId, placementId);
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              asset_placements: prev.asset_placements.filter((item) => item.id !== placementId),
-            }
-          : prev
-      );
+      if (currentData) {
+        const updated = {
+          ...currentData,
+          asset_placements: currentData.asset_placements.filter((item) => item.id !== placementId),
+        };
+        dataRef.current = updated;
+        setData(updated);
+        if (before) recordEdit(before, snapshotEditor(updated));
+      }
     } catch (e) {
       setAssetMessage(e instanceof Error ? e.message : "Could not remove the placement.");
     }
@@ -772,6 +1222,8 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
   const handleCanvasHookUpdate = async (patch: Partial<ClipModel>) => {
     if (!activeClip) return;
     const clipId = activeClip.id;
+    const currentData = dataRef.current;
+    const before = currentData ? snapshotEditor(currentData) : null;
     const sequence = (clipSaveSequenceRef.current[clipId] ?? 0) + 1;
     clipSaveSequenceRef.current[clipId] = sequence;
     try {
@@ -782,14 +1234,16 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
         () => api.updateClip(clipId, patch)
       );
       if (sequence !== clipSaveSequenceRef.current[clipId]) return;
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              clips: prev.clips.map((clip) => (clip.id === clipId ? updated : clip)),
-            }
-          : prev
-      );
+      const latestData = dataRef.current;
+      if (latestData) {
+        const nextData = {
+          ...latestData,
+          clips: latestData.clips.map((clip) => (clip.id === clipId ? updated : clip)),
+        };
+        dataRef.current = nextData;
+        setData(nextData);
+        if (before) recordEdit(before, snapshotEditor(nextData));
+      }
       setSavingLabel("Hook transform saved");
       setTimeout(
         () => setSavingLabel((value) => value === "Hook transform saved" ? null : value),
@@ -801,53 +1255,6 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
       throw e;
     }
   };
-
-  useEffect(() => {
-    const handleDeleteSelection = (event: KeyboardEvent) => {
-      const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        (target.isContentEditable ||
-          target.matches("input, textarea, select, [role='textbox']"))
-      ) return;
-      if (event.key !== "Delete" && event.key !== "Backspace") return;
-      if (selectedIds.size === 0) return;
-      event.preventDefault();
-      const clipIds = new Set<string>();
-      const captionIds = new Set<number>();
-      const placementIds = new Set<string>();
-      const hookClipIds = new Set<string>();
-      selectedIds.forEach((id) => {
-        if (id.startsWith("clip:")) clipIds.add(id.slice(5));
-        else if (id.startsWith("placement:")) placementIds.add(id.slice(10));
-        else if (id.startsWith("caption:")) captionIds.add(Number(id.slice(8)));
-        else if (id.startsWith("hook:")) hookClipIds.add(id.slice(5));
-      });
-
-      if (captionIds.size > 0) {
-        const cues = dataRef.current?.caption_cues ?? [];
-        handleCaptionCuesChange(cues.filter((cue) => cue.id === null || !captionIds.has(cue.id)));
-      }
-
-      placementIds.forEach((placementId) => {
-        void handlePlacementDelete(placementId);
-      });
-
-      clipIds.forEach((clipId) => {
-        const clip = dataRef.current?.clips.find((item) => item.id === clipId);
-        if (clip) void handleDeleteClip(clip);
-      });
-
-      hookClipIds.forEach((clipId) => {
-        if (!clipIds.has(clipId)) {
-          void commitClipPatch(clipId, { hook_text: "", hook_enabled: false }, 120);
-        }
-      });
-      setSelectedIds(new Set());
-    };
-    window.addEventListener("keydown", handleDeleteSelection);
-    return () => window.removeEventListener("keydown", handleDeleteSelection);
-  }, [selectedIds, handleCaptionCuesChange, commitClipPatch]);
 
   if (loading) {
     return (
@@ -879,6 +1286,50 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
     latestResult?.shortfall_reason && latestResult.requested_clip_count !== undefined
       ? `Generated ${latestResult.achieved_clip_count ?? 0} of ${latestResult.requested_clip_count} requested clip(s). ${latestResult.shortfall_reason}`
       : null;
+  const canPaste = clipboardVersion > 0 && clipboardRef.current !== null;
+  const contextSelection = contextMenu?.selectionIds ?? [];
+  const contextParts = partitionEditorSelection(contextSelection);
+  const contextHasSelection = contextSelection.length > 0;
+  const contextHasVisualPlacement = contextParts.placements.some((id) =>
+    data.asset_placements.some((placement) =>
+      placement.id === id && placement.asset_type !== "audio"
+    )
+  );
+  const runContextCommand = (command: string) => {
+    const ids = contextMenu?.selectionIds ?? [];
+    setContextMenu(null);
+    if (command === "copy") copySelection(ids);
+    else if (command === "cut") {
+      copySelection(ids);
+      void deleteSelection(ids);
+    } else if (command === "paste") void pasteSelection();
+    else if (command === "duplicate") {
+      copySelection(ids, true);
+      void pasteSelection(true);
+    } else if (command === "delete") void deleteSelection(ids);
+    else if (command === "select-all") setSelectedIds(new Set(selectableIds()));
+    else if (command === "clear") setSelectedIds(new Set());
+    else if (command === "fit-canvas") {
+      const placements = data.asset_placements.filter(
+        (placement) =>
+          contextParts.placements.includes(placement.id) &&
+          placement.asset_type !== "audio"
+      );
+      if (placements.length > 0) {
+        void commitEditorCommand("Fit to canvas", async () => {
+          for (const placement of placements) {
+            await api.updateAssetPlacement(projectId, placement.id, {
+              canvas_x: 0.1,
+              canvas_y: 0.1,
+              canvas_width: 0.8,
+              canvas_height: 0.8,
+            });
+          }
+          return placements.map((placement) => `placement:${placement.id}`);
+        });
+      }
+    }
+  };
 
   return (
     <div className="h-screen flex flex-col bg-[#09090b] text-zinc-100 overflow-hidden">
@@ -943,7 +1394,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
           <button
             type="button"
             onClick={() => void undoEdit()}
-            disabled={historyBusy || historyRef.current.past.length === 0}
+            disabled={historyBusy || commandBusy || historyRef.current.past.length === 0}
             title="Undo last clip or caption edit (Ctrl/Cmd+Z)"
             className="rounded-lg border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
           >
@@ -952,11 +1403,56 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
           <button
             type="button"
             onClick={() => void redoEdit()}
-            disabled={historyBusy || historyRef.current.future.length === 0}
+            disabled={historyBusy || commandBusy || historyRef.current.future.length === 0}
             title="Redo edit (Ctrl/Cmd+Shift+Z or Ctrl+Y)"
             className="rounded-lg border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
           >
             <Redo2 className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => copySelection()}
+            disabled={commandBusy || selectedIds.size === 0}
+            title="Copy selection (Ctrl/Cmd+C)"
+            className="rounded-lg border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
+          >
+            <ClipboardCopy className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => cutSelection()}
+            disabled={commandBusy || selectedIds.size === 0}
+            title="Cut selection (Ctrl/Cmd+X)"
+            className="rounded-lg border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
+          >
+            <Scissors className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void pasteSelection()}
+            disabled={!canPaste || commandBusy}
+            title="Paste at playhead (Ctrl/Cmd+V)"
+            className="rounded-lg border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
+          >
+            <ClipboardPaste className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={duplicateSelection}
+            disabled={commandBusy || selectedIds.size === 0}
+            title="Duplicate selection (Ctrl/Cmd+D)"
+            className="rounded-lg border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
+          >
+            <CopyPlus className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void deleteSelection()}
+            disabled={commandBusy || selectedIds.size === 0}
+            title="Delete selection (Delete)"
+            className="rounded-lg border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
+          >
+            <Trash2 className="h-4 w-4" />
           </button>
           {activeClip && (
             <button
@@ -1042,8 +1538,10 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
               }}
               onUpdatePlacement={handlePlacementUpdate}
               onUpdateClip={handleCanvasHookUpdate}
+              onAssetDrop={handleCanvasAssetDrop}
               selectedIds={selectedIds}
               onSelectionChange={setSelectedIds}
+              onContextMenu={openContextMenu}
             />
           ) : (
             <div className="text-sm text-zinc-500">Video source unavailable.</div>
@@ -1194,6 +1692,9 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
         }
         selectedIds={selectedIds}
         onSelectionChange={setSelectedIds}
+        onAssetDrop={handleTimelineAssetDrop}
+        onInvalidAssetDrop={setAssetMessage}
+        onContextMenu={openContextMenu}
       />
 
       <ExportModal
@@ -1201,6 +1702,52 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
         job={exportJob}
         onClose={() => setExportModalOpen(false)}
       />
+      {contextMenu && (
+        <div
+          className="fixed inset-0 z-[100]"
+          onClick={() => setContextMenu(null)}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            setContextMenu(null);
+          }}
+        >
+          <div
+            role="menu"
+            aria-label="Editor commands"
+            onClick={(event) => event.stopPropagation()}
+            className="fixed z-[101] w-52 rounded-lg border border-zinc-700 bg-zinc-950 p-1.5 shadow-2xl"
+            style={{
+              left: `${Math.max(8, Math.min(contextMenu.x, window.innerWidth - 216))}px`,
+              top: `${Math.max(8, Math.min(contextMenu.y, window.innerHeight - 280))}px`,
+            }}
+          >
+            {contextHasSelection && (
+              <>
+                <button role="menuitem" onClick={() => runContextCommand("cut")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Cut</button>
+                <button role="menuitem" onClick={() => runContextCommand("copy")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Copy</button>
+                <button role="menuitem" disabled={!canPaste} onClick={() => runContextCommand("paste")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40">Paste at playhead</button>
+                <button role="menuitem" onClick={() => runContextCommand("duplicate")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Duplicate</button>
+                {contextHasVisualPlacement && (
+                  <button role="menuitem" onClick={() => runContextCommand("fit-canvas")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Fit visual assets to canvas</button>
+                )}
+                <div className="my-1 border-t border-zinc-800" />
+                <button role="menuitem" onClick={() => runContextCommand("delete")} className="w-full rounded px-2 py-1.5 text-left text-xs text-rose-300 hover:bg-zinc-800">Delete</button>
+              </>
+            )}
+            {!contextHasSelection && canPaste && (
+              <button role="menuitem" onClick={() => runContextCommand("paste")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Paste at playhead</button>
+            )}
+            <button role="menuitem" onClick={() => runContextCommand("select-all")} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-zinc-300 hover:bg-zinc-800">
+              <ListChecks className="h-3.5 w-3.5" /> Select all
+            </button>
+            {contextHasSelection && (
+              <button role="menuitem" onClick={() => runContextCommand("clear")} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-zinc-300 hover:bg-zinc-800">
+                <Eraser className="h-3.5 w-3.5" /> Clear selection
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

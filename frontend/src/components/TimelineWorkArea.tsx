@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Eye, EyeOff, GripHorizontal, Layers, ZoomIn, ZoomOut } from "lucide-react";
 import { LAYER_COLORS, formatTime } from "../constants/defaults";
+import {
+  ASSET_DRAG_TYPE,
+  draggedAssetType,
+  getDraggedAssetId,
+  timelineTimeAtClientX,
+} from "../utils/assetDragDrop";
 import { selectionAfterClick, selectionForPointerDown } from "../utils/selection";
 import type { AssetPlacementModel, CaptionCue, ClipModel } from "../types";
 
@@ -22,6 +28,9 @@ interface Props {
   onUpdateHook: (clipId: string, start: number, end: number) => void;
   selectedIds: Set<string>;
   onSelectionChange: (ids: Set<string>) => void;
+  onAssetDrop: (assetId: string, time: number, trackId?: number) => void;
+  onInvalidAssetDrop: (message: string) => void;
+  onContextMenu: (event: React.MouseEvent, selectionId?: string | null) => void;
 }
 
 const HEIGHT_STORAGE_KEY = "content_clipper_timeline_height";
@@ -51,6 +60,9 @@ export function TimelineWorkArea({
   onUpdateHook,
   selectedIds,
   onSelectionChange,
+  onAssetDrop,
+  onInvalidAssetDrop,
+  onContextMenu,
 }: Props) {
   const trackAreaRef = useRef<HTMLDivElement>(null);
   const trackScrollRef = useRef<HTMLDivElement>(null);
@@ -71,6 +83,8 @@ export function TimelineWorkArea({
   const [marqueeRect, setMarqueeRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [draggingPlayhead, setDraggingPlayhead] = useState(false);
+  const [assetDropTime, setAssetDropTime] = useState<number | null>(null);
+  const [assetDropInvalid, setAssetDropInvalid] = useState(false);
 
   useEffect(() => {
     const element = trackScrollRef.current;
@@ -149,8 +163,7 @@ export function TimelineWorkArea({
   const clientXToTime = (clientX: number): number => {
     const rect = trackAreaRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0) return 0;
-    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    return ratio * safeDuration;
+    return timelineTimeAtClientX(clientX, rect, safeDuration);
   };
 
   const toggleSelection = (id: string, addToSelection: boolean) => {
@@ -656,10 +669,59 @@ export function TimelineWorkArea({
           >
           <div
             ref={trackAreaRef}
+            data-testid="timeline-drop-target"
+            onContextMenu={(event) => {
+              const target = event.target;
+              if (target instanceof Element && target.closest('[data-timeline-item="true"]')) return;
+              onContextMenu(event, null);
+            }}
+            onDragOver={(event) => {
+              if (!Array.from(event.dataTransfer.types).includes(ASSET_DRAG_TYPE)) return;
+              event.preventDefault();
+              const assetType = draggedAssetType(event.dataTransfer.types);
+              const lane = (event.target as Element).closest<HTMLElement>("[data-asset-track-type]");
+              const wrongLane = !!lane && lane.dataset.assetTrackType !== assetType;
+              const dropTime = clientXToTime(event.clientX);
+              const invalidTime = dropTime >= safeDuration;
+              event.dataTransfer.dropEffect = wrongLane || invalidTime ? "none" : "copy";
+              setAssetDropInvalid(wrongLane || invalidTime);
+              setAssetDropTime(dropTime);
+            }}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                setAssetDropTime(null);
+                setAssetDropInvalid(false);
+              }
+            }}
+            onDrop={(event) => {
+              const assetId = getDraggedAssetId(event.dataTransfer);
+              if (!assetId) return;
+              event.preventDefault();
+              const time = clientXToTime(event.clientX);
+              const assetType = draggedAssetType(event.dataTransfer.types);
+              const lane = (event.target as Element).closest<HTMLElement>("[data-asset-track-type]");
+              setAssetDropTime(null);
+              setAssetDropInvalid(false);
+              if (lane && lane.dataset.assetTrackType !== assetType) {
+                onInvalidAssetDrop(`Drop ${assetType ?? "this asset"} on a matching timeline track.`);
+                return;
+              }
+              if (time >= safeDuration) {
+                onInvalidAssetDrop("Drop assets before the end of the source timeline.");
+                return;
+              }
+              onAssetDrop(assetId, time, lane ? Number(lane.dataset.assetTrackId) : undefined);
+            }}
             onPointerDown={(event) => {
               startMarquee(event);
             }}
-            className="relative select-none"
+            className={`relative select-none ${
+              assetDropTime !== null
+                ? assetDropInvalid
+                  ? "ring-1 ring-inset ring-rose-400/60"
+                  : "ring-1 ring-inset ring-emerald-400/60"
+                : ""
+            }`}
             style={{ width: `${timelineWidth}px` }}
           >
             {/* Highlighted Active Work Area Backdrop */}
@@ -683,6 +745,20 @@ export function TimelineWorkArea({
                 }}
               />
             )}
+            {assetDropTime !== null && (
+              <div
+                className={`pointer-events-none absolute inset-y-0 z-40 border-l-2 ${
+                  assetDropInvalid ? "border-rose-300" : "border-emerald-300"
+                }`}
+                style={{ left: `${timeToPct(assetDropTime)}%` }}
+              >
+                <span className={`absolute left-1 top-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[9px] ${
+                  assetDropInvalid ? "bg-rose-950 text-rose-200" : "bg-emerald-950 text-emerald-200"
+                }`}>
+                  {assetDropInvalid ? "Invalid drop target" : `Drop media · ${formatTime(assetDropTime, true)}`}
+                </span>
+              </div>
+            )}
 
             {/* Layer Bars */}
             {clips.map((clip, idx) => {
@@ -700,6 +776,7 @@ export function TimelineWorkArea({
                   <div
                     data-timeline-item="true"
                     data-selection-id={`clip:${clip.id}`}
+                    onContextMenu={(event) => onContextMenu(event, `clip:${clip.id}`)}
                     onPointerDown={(e) => {
                       toggleSelection(`clip:${clip.id}`, e.shiftKey);
                       if (!isActive) {
@@ -755,6 +832,9 @@ export function TimelineWorkArea({
                     key={cue.id ?? `caption-${index}`}
                     data-timeline-item="true"
                     data-selection-id={cue.id !== null ? `caption:${cue.id}` : undefined}
+                    onContextMenu={(event) =>
+                      cue.id !== null && onContextMenu(event, `caption:${cue.id}`)
+                    }
                     onPointerDown={(event) => {
                       if (cue.id !== null) toggleSelection(`caption:${cue.id}`, event.shiftKey);
                       startCaptionCueDrag(event, cue, "move");
@@ -803,6 +883,7 @@ export function TimelineWorkArea({
                     <div
                       data-timeline-item="true"
                       data-selection-id={`hook:${clip.id}`}
+                      onContextMenu={(event) => onContextMenu(event, `hook:${clip.id}`)}
                       onPointerDown={(event) => {
                         event.preventDefault();
                         event.stopPropagation();
@@ -850,6 +931,8 @@ export function TimelineWorkArea({
               return displayTrackIds.map((trackId) => (
                 <div
                   key={`${type}-${trackId}`}
+                  data-asset-track-type={type}
+                  data-asset-track-id={trackId}
                   className={`relative h-8 border-b border-zinc-900/80 ${
                     type === "audio" ? "bg-amber-950/10" : "bg-emerald-950/10"
                   }`}
@@ -871,6 +954,9 @@ export function TimelineWorkArea({
                         key={placement.id}
                         data-timeline-item="true"
                         data-selection-id={`placement:${placement.id}`}
+                        onContextMenu={(event) =>
+                          onContextMenu(event, `placement:${placement.id}`)
+                        }
                         type="button"
                         onPointerDown={(event) =>
                           toggleSelection(`placement:${placement.id}`, event.shiftKey)
