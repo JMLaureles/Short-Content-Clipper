@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Hand,
   Maximize2,
@@ -12,13 +12,17 @@ import {
 } from "lucide-react";
 import { getCaptionTemplate } from "../constants/captionTemplates";
 import { formatTime } from "../constants/defaults";
-import type { ClipModel, WordToken } from "../types";
+import type { AssetPlacementModel, ClipModel, WordToken } from "../types";
 
 interface Props {
   videoRef: React.RefObject<HTMLVideoElement | null>;
-  videoUrl: string;
+  videoUrl: string | null;
   clip: ClipModel | null;
   words: WordToken[];
+  outputWidth: number;
+  outputHeight: number;
+  captionsEnabled: boolean;
+  assetPlacements: AssetPlacementModel[];
   currentTime: number;
   isPlaying: boolean;
   muted: boolean;
@@ -35,6 +39,10 @@ interface DisplayWord {
   end: number;
   text: string;
 }
+
+// Measured scale corrections for Chromium versus libass on the parity fixtures.
+const CAPTION_FONT_PARITY_SCALE = 0.85;
+const CAPTION_WIDTH_PARITY_SCALE = 0.846;
 
 function groupWords(words: DisplayWord[], wordsPerLine: number): DisplayWord[][] {
   if (words.length === 0) return [];
@@ -61,11 +69,39 @@ function groupWords(words: DisplayWord[], wordsPerLine: number): DisplayWord[][]
   return groups;
 }
 
+function layoutCaptionLines(
+  words: DisplayWord[],
+  maxCharsPerLine: number,
+  uppercase: boolean
+): DisplayWord[][] {
+  const lines: DisplayWord[][] = [];
+  let line: DisplayWord[] = [];
+  let lineLength = 0;
+  for (const word of words) {
+    const text = uppercase ? word.text.toUpperCase() : word.text;
+    const nextLength = lineLength + (line.length ? 1 : 0) + text.length;
+    if (line.length && nextLength > maxCharsPerLine) {
+      lines.push(line);
+      line = [word];
+      lineLength = text.length;
+    } else {
+      line.push(word);
+      lineLength = nextLength;
+    }
+  }
+  if (line.length) lines.push(line);
+  return lines;
+}
+
 export function VideoPreview916({
   videoRef,
   videoUrl,
   clip,
   words,
+  outputWidth,
+  outputHeight,
+  captionsEnabled,
+  assetPlacements,
   currentTime,
   isPlaying,
   muted,
@@ -80,7 +116,83 @@ export function VideoPreview916({
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [panMode, setPanMode] = useState(false);
   const [isDraggingPan, setIsDraggingPan] = useState(false);
+  const [previewAreaSize, setPreviewAreaSize] = useState({ width: 0, height: 0 });
+  const [canvasHeight, setCanvasHeight] = useState(0);
   const didDragRef = useRef(false);
+  const previewAreaRef = useRef<HTMLDivElement>(null);
+  const outputCanvasRef = useRef<HTMLDivElement>(null);
+  const assetVideoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
+  const assetAudioRefs = useRef<Record<string, HTMLAudioElement | null>>({});
+
+  useEffect(() => {
+    const previewArea = previewAreaRef.current;
+    if (!previewArea) return;
+    const observer = new ResizeObserver(([entry]) => {
+      setPreviewAreaSize({
+        width: entry.contentRect.width,
+        height: entry.contentRect.height,
+      });
+    });
+    observer.observe(previewArea);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    const activeIds = new Set(
+      assetPlacements
+        .filter(
+          (placement) =>
+            placement.enabled &&
+            currentTime >= placement.start_time &&
+            currentTime <= placement.end_time
+        )
+        .map((placement) => placement.id)
+    );
+    for (const placement of assetPlacements) {
+      const media =
+        placement.asset_type === "audio"
+          ? assetAudioRefs.current[placement.id]
+          : placement.asset_type === "footage"
+            ? assetVideoRefs.current[placement.id]
+            : null;
+      if (!media) continue;
+      if (!activeIds.has(placement.id)) {
+        media.pause();
+        continue;
+      }
+      const targetTime =
+        placement.asset_start_time + Math.max(0, currentTime - placement.start_time);
+      if (Math.abs(media.currentTime - targetTime) > 0.35) {
+        media.currentTime = targetTime;
+      }
+      if (placement.asset_type === "audio") {
+        media.volume = Math.max(0, Math.min(1, placement.volume));
+      }
+      if (isPlaying) {
+        void media.play().catch(() => {});
+      } else {
+        media.pause();
+      }
+    }
+  }, [assetPlacements, currentTime, isPlaying]);
+
+  useEffect(() => {
+    const canvas = outputCanvasRef.current;
+    if (!canvas) return;
+    const observer = new ResizeObserver(([entry]) => {
+      setCanvasHeight(entry.contentRect.height);
+    });
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, []);
+  const canvasScale =
+    previewAreaSize.width > 0 && previewAreaSize.height > 0
+      ? Math.min(
+          previewAreaSize.width / outputWidth,
+          previewAreaSize.height / outputHeight
+        )
+      : 1;
+  const canvasWidth = outputWidth * canvasScale;
+  const canvasDisplayHeight = outputHeight * canvasScale;
 
   const MIN_ZOOM = 0.5;
   const MAX_ZOOM = 3;
@@ -187,6 +299,23 @@ export function VideoPreview916({
     }
     return null;
   }, [captionGroups, currentTime]);
+  const maxCaptionChars = Math.max(
+    8,
+    Math.floor(
+      (outputWidth - 2 * Math.round((70 * outputWidth) / 1080)) /
+        (template.outputFontSize * (uppercase ? 0.66 : 0.54))
+    )
+  );
+  const captionLines = activeState
+    ? layoutCaptionLines(activeState.group, maxCaptionChars, uppercase)
+    : [];
+  const previewScale = canvasHeight / 1920;
+  const captionFontSize =
+    canvasHeight > 0
+      ? template.outputFontSize * previewScale * CAPTION_FONT_PARITY_SCALE
+      : template.fontSizePx;
+  const outlineWidth = template.outputOutlineWidth * previewScale;
+  const shadowSize = template.outputShadow * previewScale;
 
   const showHook =
     !!clip &&
@@ -194,6 +323,12 @@ export function VideoPreview916({
     clip.hook_text.trim().length > 0 &&
     currentTime >= clip.start_time &&
     currentTime <= clip.start_time + clip.hook_duration;
+  const activeAssetPlacements = assetPlacements.filter(
+    (placement) =>
+      placement.enabled &&
+      currentTime >= placement.start_time &&
+      currentTime <= placement.end_time
+  );
 
   // object-position maps crop_x [-1, +1] -> [0%, 100%]
   const objectPosX = `${((clip?.crop_x ?? 0) + 1) * 50}%`;
@@ -211,8 +346,9 @@ export function VideoPreview916({
 
   return (
     <div className="flex flex-col items-center justify-center h-full w-full min-h-0 px-4 py-3 select-none overflow-hidden">
-      {/* 9:16 Stage scales dynamically when the work area is resized; supports viewport zoom & pan */}
+      {/* Output-canvas preview scales with the work area; viewport pan/zoom stays separate. */}
       <div
+        ref={previewAreaRef}
         onWheel={handleWheel}
         onPointerDown={handlePointerDown}
         onDoubleClick={(e) => {
@@ -227,17 +363,21 @@ export function VideoPreview916({
         }`}
       >
         <div
+          ref={outputCanvasRef}
           onClick={() => {
             if (panMode || didDragRef.current) return;
             onTogglePlay();
           }}
+          className={`relative h-full max-h-full max-w-full rounded-2xl overflow-hidden bg-black border border-zinc-800 shadow-[0_20px_60px_rgba(0,0,0,0.65)] ${
+            panMode ? (isDraggingPan ? "cursor-grabbing" : "cursor-grab") : "cursor-pointer"
+          }`}
+          data-testid="caption-output-canvas"
           style={{
+            width: `${canvasWidth}px`,
+            height: `${canvasDisplayHeight}px`,
             transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
             transformOrigin: "center center",
           }}
-          className={`relative aspect-[9/16] h-full max-h-full max-w-full rounded-2xl overflow-hidden bg-black border border-zinc-800 shadow-[0_20px_60px_rgba(0,0,0,0.65)] ${
-            panMode ? (isDraggingPan ? "cursor-grabbing" : "cursor-grab") : "cursor-pointer"
-          }`}
         >
         {isBlur && (
           <div className="absolute inset-0 bg-zinc-900/90 flex items-center justify-center pointer-events-none">
@@ -247,7 +387,7 @@ export function VideoPreview916({
 
         <video
           ref={videoRef}
-          src={videoUrl}
+          src={videoUrl ?? undefined}
           muted={muted}
           playsInline
           preload="auto"
@@ -259,9 +399,61 @@ export function VideoPreview916({
           style={{ objectPosition: isBlur ? "center" : `${objectPosX} center` }}
         />
 
+        {activeAssetPlacements.map((placement) =>
+          placement.asset_type === "image" ? (
+            <img
+              key={placement.id}
+              src={placement.asset_url}
+              alt={placement.filename}
+              className="pointer-events-none absolute z-[15] object-contain"
+              style={{
+                left: `${placement.canvas_x * 100}%`,
+                top: `${placement.canvas_y * 100}%`,
+                width: `${placement.canvas_width * 100}%`,
+                height: `${placement.canvas_height * 100}%`,
+                opacity: placement.opacity,
+              }}
+            />
+          ) : placement.asset_type === "footage" ? (
+            <video
+              key={placement.id}
+              ref={(node) => {
+                assetVideoRefs.current[placement.id] = node;
+              }}
+              src={placement.asset_url}
+              muted
+              playsInline
+              preload="auto"
+              className="pointer-events-none absolute z-[15] object-contain"
+              style={{
+                left: `${placement.canvas_x * 100}%`,
+                top: `${placement.canvas_y * 100}%`,
+                width: `${placement.canvas_width * 100}%`,
+                height: `${placement.canvas_height * 100}%`,
+                opacity: placement.opacity,
+              }}
+            />
+          ) : (
+            <audio
+              key={placement.id}
+              ref={(node) => {
+                assetAudioRefs.current[placement.id] = node;
+              }}
+              src={placement.asset_url}
+              preload="auto"
+            />
+          )
+        )}
+
         {/* Subtle platform safe-zone overlay indicator */}
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/40 to-transparent z-20" />
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/50 to-transparent z-20" />
+        <div
+          data-testid="preview-safe-zone-guide"
+          className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/40 to-transparent z-20"
+        />
+        <div
+          data-testid="preview-safe-zone-guide"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/50 to-transparent z-20"
+        />
 
         {/* Hook Text Overlay */}
         {showHook && clip && (
@@ -278,41 +470,73 @@ export function VideoPreview916({
         )}
 
         {/* Live Word-by-Word Caption Overlay */}
-        {activeState && (
+        {captionsEnabled && activeState && (
           <div
             className={`pointer-events-none absolute inset-x-3 z-30 flex justify-center ${
               template.position === "center" ? "top-1/2 -translate-y-1/2" : "bottom-[20%]"
             }`}
+            style={
+              template.position === "bottom"
+                ? {
+                    bottom: `${
+                      (template.outputMarginV / 1920) * 100 +
+                      template.previewBottomOffsetPercent
+                    }%`,
+                  }
+                : undefined
+            }
           >
             <div
-              className="flex flex-wrap justify-center items-center gap-x-1.5 gap-y-0.5 text-center px-2.5 py-1 rounded-lg max-w-[94%]"
+              className="flex flex-col items-center text-center rounded-lg max-w-[94%]"
               style={{
                 backgroundColor: template.bgBox ? template.bgColor : "transparent",
                 fontFamily: template.fontFamily,
-                fontSize: `${template.fontSizePx}px`,
+                fontSize: `${captionFontSize}px`,
                 fontWeight: template.bold ? 900 : 500,
                 lineHeight: 1.15,
+                transform: `scaleX(${CAPTION_WIDTH_PARITY_SCALE})`,
+                padding: template.bgBox ? `${outlineWidth * 4}px` : "4px 10px",
+                borderRadius: template.bgBox ? `${outlineWidth * 2}px` : undefined,
               }}
             >
-              {activeState.group.map((w, idx) => {
-                const isActive = idx === activeState.activeIdx;
-                const display = uppercase ? w.text.toUpperCase() : w.text;
-                return (
-                  <span
-                    key={w.id}
-                    className="inline-block transition-transform duration-75"
-                    style={{
-                      color: isActive ? template.highlightColor : template.primaryColor,
-                      transform: isActive ? "scale(1.1)" : "scale(1)",
-                      textShadow: template.bgBox
-                        ? "none"
-                        : `0 2px 0 ${template.outlineColor}, 2px 0 0 ${template.outlineColor}, -2px 0 0 ${template.outlineColor}, 0 -2px 0 ${template.outlineColor}, 0 4px 10px rgba(0,0,0,0.85)`,
-                    }}
-                  >
-                    {display}
-                  </span>
-                );
-              })}
+              {captionLines.map((line, lineIndex) => (
+                <div key={lineIndex} className="flex flex-nowrap items-center justify-center whitespace-nowrap">
+                  {line.map((word, wordIndex) => {
+                    const activeIndex = activeState.group.findIndex((item) => item.id === word.id);
+                    const isActive = activeIndex === activeState.activeIdx;
+                    const display = uppercase ? word.text.toUpperCase() : word.text;
+                    const popProgress = Math.max(
+                      0,
+                      Math.min(1, (currentTime - word.start) / 0.11)
+                    );
+                    const wordScale =
+                      template.id === "word_by_word" && isActive
+                        ? 1 + ((template.popScale - 100) / 100) * (1 - popProgress)
+                        : 1;
+                    return (
+                      <span key={word.id}>
+                        {wordIndex > 0 ? " " : ""}
+                        <span
+                          className="inline-block"
+                          style={{
+                            color: isActive ? template.highlightColor : template.primaryColor,
+                            transform: `scale(${wordScale})`,
+                            WebkitTextStroke: template.bgBox
+                              ? "0 transparent"
+                              : `${outlineWidth * 2}px ${template.outlineColor}`,
+                            paintOrder: "stroke fill",
+                            textShadow: template.bgBox
+                              ? "none"
+                              : `0 ${shadowSize}px ${shadowSize * 2}px rgba(0,0,0,0.85)`,
+                          }}
+                        >
+                          {display}
+                        </span>
+                      </span>
+                    );
+                  })}
+                </div>
+              ))}
             </div>
           </div>
         )}
@@ -320,7 +544,7 @@ export function VideoPreview916({
         {/* Center Play indicator when paused */}
         {!isPlaying && (
           <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
-            <div className="w-12 h-12 rounded-full bg-black/60 backdrop-blur-sm border border-white/20 flex items-center justify-center">
+            <div data-testid="preview-play-indicator" className="w-12 h-12 rounded-full bg-black/60 backdrop-blur-sm border border-white/20 flex items-center justify-center">
               <Play className="w-5 h-5 text-white ml-0.5" />
             </div>
           </div>

@@ -77,6 +77,7 @@ def transcribe_audio(
     project_id: str,
     total_duration: float,
     on_progress: Callable[[float, str], None] | None = None,
+    language: str | None = None,
 ) -> TranscriptData:
     from faster_whisper import WhisperModel
 
@@ -97,6 +98,7 @@ def transcribe_audio(
                 vad_filter=True,
                 vad_parameters={"min_silence_duration_ms": 500},
                 word_timestamps=True,
+                language=language,
             )
 
             words: list[WordToken] = []

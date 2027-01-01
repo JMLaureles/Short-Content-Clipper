@@ -1,54 +1,93 @@
 import { useMemo } from "react";
-import { Eye, EyeOff, RotateCcw, Type } from "lucide-react";
+import { Plus, RotateCcw, Split, Trash2, Type } from "lucide-react";
 import { CAPTION_TEMPLATES, getCaptionTemplate } from "../constants/captionTemplates";
 import { formatTime } from "../constants/defaults";
-import type { CaptionOverride, ClipModel, WordToken } from "../types";
+import type { CaptionCue, CaptionOverride, ClipModel } from "../types";
 
 interface Props {
   clip: ClipModel;
-  words: WordToken[];
+  cues: CaptionCue[];
+  duration: number;
   currentTime: number;
   onSelectTemplate: (templateId: string) => void;
   onUpdateOverrides: (overrides: CaptionOverride) => void;
+  onCuesChange: (cues: CaptionCue[]) => void;
   onSeek: (time: number) => void;
 }
 
 export function CaptionsTab({
   clip,
-  words,
+  cues,
+  duration,
   currentTime,
   onSelectTemplate,
   onUpdateOverrides,
+  onCuesChange,
   onSeek,
 }: Props) {
   const activeTemplate = getCaptionTemplate(clip.caption_template_id);
-  const clipWords = useMemo(
-    () =>
-      words.filter((w) => {
-        const mid = (w.start + w.end) / 2;
+  const clipCues = useMemo(
+    () => cues
+      .filter((cue) => {
+        const mid = (cue.start + cue.end) / 2;
         return mid >= clip.start_time && mid <= clip.end_time;
-      }),
-    [words, clip.start_time, clip.end_time]
+      })
+      .sort((a, b) => a.start - b.start),
+    [cues, clip.start_time, clip.end_time]
   );
 
   const overrides = clip.caption_overrides;
-  const hiddenSet = useMemo(() => new Set(overrides.hidden_word_ids ?? []), [overrides.hidden_word_ids]);
+  const nextCueId = Math.min(0, ...cues.map((cue) => cue.id ?? 0)) - 1;
 
-  const updateWordText = (wordId: number, newText: string) => {
-    const nextTexts = { ...(overrides.word_texts ?? {}) };
-    nextTexts[String(wordId)] = newText;
-    onUpdateOverrides({ ...overrides, word_texts: nextTexts });
+  const resetStyle = () => {
+    onUpdateOverrides({ ...overrides, uppercase: null, words_per_line: null });
   };
 
-  const toggleWordHidden = (wordId: number) => {
-    const nextHidden = new Set(overrides.hidden_word_ids ?? []);
-    if (nextHidden.has(wordId)) nextHidden.delete(wordId);
-    else nextHidden.add(wordId);
-    onUpdateOverrides({ ...overrides, hidden_word_ids: Array.from(nextHidden) });
+  const addCue = () => {
+    const start = Math.max(0, Math.min(currentTime, Math.max(0, duration - 0.5)));
+    const end = Math.min(duration, start + 1);
+    if (end > start) {
+      onCuesChange(
+        [...cues, { id: nextCueId, start, end, text: "New caption" }].sort(
+          (a, b) => a.start - b.start
+        )
+      );
+    }
   };
 
-  const resetEdits = () => {
-    onUpdateOverrides({ word_texts: {}, hidden_word_ids: [], uppercase: null, words_per_line: null });
+  const splitCue = (cue: CaptionCue) => {
+    const words = cue.text.trim().split(/\s+/);
+    if (words.length < 2 || cue.end - cue.start < 0.1) return;
+    const splitAt = Math.ceil(words.length / 2);
+    const firstText = words.slice(0, splitAt).join(" ");
+    const secondText = words.slice(splitAt).join(" ");
+    const splitTime = cue.start + (cue.end - cue.start) * (firstText.length / cue.text.length);
+    if (splitTime <= cue.start || splitTime >= cue.end) return;
+    onCuesChange(
+      cues.flatMap((item) =>
+        item.id === cue.id
+          ? [
+              { ...item, end: splitTime, text: firstText },
+              { id: nextCueId, start: splitTime, end: cue.end, text: secondText },
+            ]
+          : [item]
+      )
+    );
+  };
+
+  const mergeCueWithNext = (cue: CaptionCue) => {
+    const index = clipCues.findIndex((item) => item.id === cue.id);
+    const next = clipCues[index + 1];
+    if (!next) return;
+    onCuesChange(
+      cues
+        .filter((item) => item.id !== next.id)
+        .map((item) =>
+          item.id === cue.id
+            ? { ...item, end: Math.max(item.end, next.end), text: `${item.text} ${next.text}`.trim() }
+            : item
+        )
+    );
   };
 
   const uppercase =
@@ -136,65 +175,131 @@ export function CaptionsTab({
         </div>
       </div>
 
-      {/* Word-by-Word Editor */}
+      {/* Editable Caption Cues */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
-            Rewrite Captions ({clipWords.length})
+            Caption cues ({clipCues.length})
           </h3>
-          <button
-            onClick={resetEdits}
-            className="flex items-center gap-1 text-[11px] text-zinc-400 hover:text-white transition"
-          >
-            <RotateCcw className="w-3 h-3" />
-            Reset
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={addCue}
+              className="flex items-center gap-1 text-[11px] text-violet-300 hover:text-violet-200"
+            >
+              <Plus className="h-3 w-3" />
+              Add cue
+            </button>
+            <button
+              onClick={resetStyle}
+              className="flex items-center gap-1 text-[11px] text-zinc-400 hover:text-white transition"
+              title="Reset per-clip formatting overrides"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Reset style
+            </button>
+          </div>
         </div>
         <p className="text-[11px] text-zinc-500">
-          Fix any misheard word below. Click a timestamp to jump the preview.
+          Edit cue text and source timing. Changes are shared by the timeline, preview, and export.
         </p>
 
-        {clipWords.length === 0 ? (
+        {clipCues.length === 0 ? (
           <div className="rounded-xl border border-dashed border-zinc-800 p-4 text-center text-xs text-zinc-500">
-            No spoken words detected in this clip range.
+            No caption cues in this clip range. Add a cue to enter missed dialogue.
           </div>
         ) : (
           <div className="space-y-1.5 max-h-[340px] overflow-y-auto pr-1">
-            {clipWords.map((w) => {
-              const hidden = hiddenSet.has(w.id);
-              const val = overrides.word_texts?.[String(w.id)] ?? w.text;
-              const isNow = currentTime >= w.start && currentTime <= w.end;
+            {clipCues.map((cue, index) => {
+              const isNow = currentTime >= cue.start && currentTime <= cue.end;
 
               return (
                 <div
-                  key={w.id}
-                  className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 transition ${
+                  key={cue.id ?? `cue-${index}`}
+                  className={`space-y-1.5 rounded-lg border p-2 transition ${
                     isNow
                       ? "border-violet-500/70 bg-violet-500/10"
-                      : hidden
-                      ? "border-zinc-800/50 bg-zinc-900/20 opacity-50"
                       : "border-zinc-800/80 bg-zinc-900/50"
                   }`}
                 >
-                  <button
-                    onClick={() => onSeek(w.start)}
-                    className="font-mono text-[10px] text-zinc-400 hover:text-cyan-300 shrink-0 w-12 text-left"
-                  >
-                    {formatTime(w.start, true)}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => onSeek(cue.start)}
+                      className="font-mono text-[10px] text-zinc-400 hover:text-cyan-300"
+                    >
+                      {formatTime(cue.start, true)}
+                    </button>
+                    <input
+                      aria-label="Caption cue start time"
+                      type="number"
+                      min={0}
+                      max={cue.end - 0.05}
+                      step={0.05}
+                      value={cue.start}
+                      onChange={(event) => {
+                        const start = Number(event.target.value);
+                        if (Number.isFinite(start) && start >= 0 && start < cue.end) {
+                          onCuesChange(cues.map((item) => item.id === cue.id ? { ...item, start } : item));
+                        }
+                      }}
+                      className="w-20 rounded border border-zinc-700 bg-zinc-950 px-1 py-1 text-[11px] text-zinc-300"
+                    />
+                    <input
+                      aria-label="Caption cue end time"
+                      type="number"
+                      min={cue.start + 0.05}
+                      max={duration}
+                      step={0.05}
+                      value={cue.end}
+                      onChange={(event) => {
+                        const end = Number(event.target.value);
+                        if (Number.isFinite(end) && end > cue.start && end <= duration) {
+                          onCuesChange(cues.map((item) => item.id === cue.id ? { ...item, end } : item));
+                        }
+                      }}
+                      className="w-20 rounded border border-zinc-700 bg-zinc-950 px-1 py-1 text-[11px] text-zinc-300"
+                    />
+                    <div className="ml-auto flex items-center gap-1">
+                      <button
+                        onClick={() => splitCue(cue)}
+                        disabled={cue.text.trim().split(/\s+/).length < 2}
+                        title="Split cue into two phrases"
+                        className="rounded p-1 text-zinc-400 hover:text-white disabled:opacity-30"
+                      >
+                        <Split className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        onClick={() => mergeCueWithNext(cue)}
+                        disabled={index === clipCues.length - 1}
+                        title="Merge with the next cue"
+                        className="rounded px-1 text-[10px] text-zinc-400 hover:text-white disabled:opacity-30"
+                      >
+                        Merge
+                      </button>
+                      <button
+                        onClick={() => onCuesChange(cues.filter((item) => item.id !== cue.id))}
+                        title="Delete cue"
+                        className="rounded p-1 text-zinc-500 hover:text-rose-300"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
                   <input
-                    value={val}
-                    onChange={(e) => updateWordText(w.id, e.target.value)}
-                    disabled={hidden}
-                    className="flex-1 min-w-0 bg-transparent text-sm text-white focus:outline-none focus:bg-zinc-950 rounded px-1.5 py-0.5"
+                    value={
+                      cue.id !== null
+                        ? overrides.word_texts?.[String(cue.id)] ?? cue.text
+                        : cue.text
+                    }
+                    maxLength={500}
+                    onChange={(event) =>
+                      onCuesChange(
+                        cues.map((item) =>
+                          item.id === cue.id ? { ...item, text: event.target.value } : item
+                        )
+                      )
+                    }
+                    className="w-full bg-transparent text-sm text-white focus:outline-none focus:bg-zinc-950 rounded px-1.5 py-1"
                   />
-                  <button
-                    onClick={() => toggleWordHidden(w.id)}
-                    title={hidden ? "Restore word" : "Hide word from captions"}
-                    className="text-zinc-500 hover:text-white p-0.5 shrink-0"
-                  >
-                    {hidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  </button>
                 </div>
               );
             })}

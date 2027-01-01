@@ -6,27 +6,207 @@ from pathlib import Path
 from typing import Callable
 
 from ..config import resolve_ffmpeg, settings
-from ..models import ClipModel, ProjectModel, TimeSegment, WordToken
+from ..models import (
+    AssetPlacementModel,
+    ClipModel,
+    ProjectAssetModel,
+    ProjectModel,
+    TimeSegment,
+    WordToken,
+)
 from .captions import compute_effective_segments, escape_ffmpeg_filter_path, generate_ass_subtitles
+from .ingest import probe_media
 
 
-def _build_reframe_filter(crop_mode: str, crop_x: float) -> str:
-    """Return FFmpeg filter fragment producing 1080x1920 vertical video."""
+def _build_reframe_filter(
+    crop_mode: str, crop_x: float, output_width: int = 1080, output_height: int = 1920
+) -> str:
+    """Return FFmpeg filter fragment producing the requested output canvas."""
     # crop_x in [-1.0, 1.0]: -1 left, 0 center, +1 right
     offset_norm = (max(-1.0, min(1.0, float(crop_x))) + 1.0) / 2.0
     if crop_mode == "blur":
         return (
             "split=2[bg][fg];"
-            "[bg]scale=1080:1920:force_original_aspect_ratio=increase,"
-            "crop=1080:1920,boxblur=25:5,eq=brightness=-0.12[bg_blur];"
-            "[fg]scale=1080:1920:force_original_aspect_ratio=decrease[fg_fit];"
+            f"[bg]scale={output_width}:{output_height}:force_original_aspect_ratio=increase,"
+            f"crop={output_width}:{output_height},boxblur=25:5,eq=brightness=-0.12[bg_blur];"
+            f"[fg]scale={output_width}:{output_height}:force_original_aspect_ratio=decrease[fg_fit];"
             "[bg_blur][fg_fit]overlay=(W-w)/2:(H-h)/2,setsar=1"
         )
-    # Default: vertical crop filling 1080x1920 with horizontal framing pan
+    # Crop to the output canvas with horizontal framing pan.
     return (
-        "scale=1080:1920:force_original_aspect_ratio=increase,"
-        f"crop=1080:1920:'(iw-1080)*{offset_norm:.4f}':'(ih-1920)/2',setsar=1"
+        f"scale={output_width}:{output_height}:force_original_aspect_ratio=increase,"
+        f"crop={output_width}:{output_height}:'(iw-{output_width})*{offset_norm:.4f}':'(ih-{output_height})/2',setsar=1"
     )
+
+
+def _build_asset_export_command(
+    ffmpeg: str,
+    source_path: Path,
+    output_path: Path,
+    ass_path: Path,
+    project: ProjectModel,
+    clip: ClipModel,
+    segments: list[TimeSegment],
+    placements: list[tuple[AssetPlacementModel, ProjectAssetModel]],
+) -> list[str]:
+    total_duration = sum(segment.end - segment.start for segment in segments)
+    source_has_audio = probe_media(source_path)["has_audio"]
+    inputs = ["-i", str(source_path)]
+    filters: list[str] = []
+    video_segments: list[str] = []
+    audio_segments: list[str] = []
+
+    for index, segment in enumerate(segments):
+        filters.append(
+            f"[0:v]trim=start={segment.start:.3f}:end={segment.end:.3f},"
+            f"setpts=PTS-STARTPTS[v{index}]"
+        )
+        video_segments.append(f"[v{index}]")
+        if source_has_audio:
+            filters.append(
+                f"[0:a]atrim=start={segment.start:.3f}:end={segment.end:.3f},"
+                f"asetpts=PTS-STARTPTS[a{index}]"
+            )
+            audio_segments.append(f"[a{index}]")
+
+    if len(segments) == 1:
+        filters.append(f"{video_segments[0]}null[vbase]")
+        if source_has_audio:
+            filters.append(f"{audio_segments[0]}anull[abase]")
+    else:
+        filters.append(
+            f"{''.join(video_segments)}concat=n={len(segments)}:v=1:a=0[vbase]"
+        )
+        if source_has_audio:
+            filters.append(
+                f"{''.join(audio_segments)}concat=n={len(segments)}:v=0:a=1[abase]"
+            )
+    if not source_has_audio:
+        filters.append(
+            f"anullsrc=r=48000:cl=stereo,atrim=duration={total_duration:.3f}[abase]"
+        )
+
+    reframe = _build_reframe_filter(
+        clip.crop_mode, clip.crop_x, project.output_width, project.output_height
+    )
+    filters.append(f"[vbase]{reframe}[reframed]")
+    current_video = "reframed"
+    output_cursor = 0.0
+    overlay_index = 0
+    audio_labels: list[str] = []
+    next_input_index = 1
+
+    for placement, asset in placements:
+        if not placement.enabled:
+            continue
+        input_index = next_input_index
+        next_input_index += 1
+        if asset.asset_type == "image":
+            inputs.extend(
+                [
+                    "-loop",
+                    "1",
+                    "-framerate",
+                    str(max(1, round(project.fps))),
+                    "-t",
+                    f"{total_duration:.3f}",
+                    "-i",
+                    asset.path,
+                ]
+            )
+        else:
+            inputs.extend(["-i", asset.path])
+
+        output_cursor = 0.0
+        for segment in segments:
+            intersection_start = max(segment.start, placement.start_time)
+            intersection_end = min(segment.end, placement.end_time)
+            if intersection_end <= intersection_start:
+                output_cursor += segment.end - segment.start
+                continue
+            duration = intersection_end - intersection_start
+            offset = output_cursor + intersection_start - segment.start
+            asset_start = placement.asset_start_time + intersection_start - placement.start_time
+
+            if asset.asset_type in ("footage", "image"):
+                width = max(2, round(project.output_width * placement.canvas_width))
+                height = max(2, round(project.output_height * placement.canvas_height))
+                overlay_label = f"assetv{overlay_index}"
+                next_label = f"composed{overlay_index}"
+                if asset.asset_type == "image":
+                    trim = f"trim=duration={duration:.3f}"
+                else:
+                    trim = (
+                        f"trim=start={asset_start:.3f}:end={asset_start + duration:.3f}"
+                    )
+                filters.append(
+                    f"[{input_index}:v]{trim},setpts=PTS-STARTPTS+{offset:.3f}/TB,"
+                    f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                    f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black@0,"
+                    f"format=rgba,colorchannelmixer=aa={placement.opacity:.3f}[{overlay_label}]"
+                )
+                x = round(project.output_width * placement.canvas_x)
+                y = round(project.output_height * placement.canvas_y)
+                filters.append(
+                    f"[{current_video}][{overlay_label}]overlay={x}:{y}:"
+                    f"eof_action=pass:shortest=0:"
+                    f"enable='between(t,{offset:.3f},{offset + duration:.3f})'[{next_label}]"
+                )
+                current_video = next_label
+                overlay_index += 1
+            elif asset.asset_type == "audio":
+                audio_label = f"asseta{overlay_index}"
+                delay_ms = max(0, round(offset * 1000))
+                filters.append(
+                    f"[{input_index}:a]atrim=start={asset_start:.3f}:"
+                    f"end={asset_start + duration:.3f},asetpts=PTS-STARTPTS,"
+                    f"volume={placement.volume:.3f},adelay={delay_ms}|{delay_ms}[{audio_label}]"
+                )
+                audio_labels.append(audio_label)
+                overlay_index += 1
+            output_cursor += segment.end - segment.start
+
+    if audio_labels:
+        mix_inputs = "[abase]" + "".join(f"[{label}]" for label in audio_labels)
+        filters.append(
+            f"{mix_inputs}amix=inputs={len(audio_labels) + 1}:duration=first:"
+            "dropout_transition=0:normalize=0[aout]"
+        )
+    else:
+        filters.append("[abase]anull[aout]")
+
+    escaped_ass = escape_ffmpeg_filter_path(ass_path)
+    filters.append(f"[{current_video}]ass='{escaped_ass}'[vout]")
+    return [
+        ffmpeg,
+        "-y",
+        *inputs,
+        "-filter_complex",
+        ";".join(filters),
+        "-map",
+        "[vout]",
+        "-map",
+        "[aout]",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "medium",
+        "-crf",
+        "20",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-movflags",
+        "+faststart",
+        "-shortest",
+        "-progress",
+        "pipe:1",
+        "-nostats",
+        str(output_path),
+    ]
 
 
 def export_clip_mp4(
@@ -34,6 +214,8 @@ def export_clip_mp4(
     clip: ClipModel,
     words: list[WordToken],
     on_progress: Callable[[float, str], None] | None = None,
+    captions_enabled: bool = True,
+    asset_placements: list[tuple[AssetPlacementModel, ProjectAssetModel]] | None = None,
 ) -> Path:
     ffmpeg = resolve_ffmpeg()
     if not ffmpeg:
@@ -50,15 +232,36 @@ def export_clip_mp4(
         raise RuntimeError("Clip duration is too short to export.")
 
     ass_path = settings.subtitles_dir / f"{clip.id}.ass"
-    generate_ass_subtitles(clip, words, ass_path, effective_segments=effective_segments)
+    generate_ass_subtitles(
+        clip,
+        words,
+        ass_path,
+        effective_segments=effective_segments,
+        include_speech_captions=captions_enabled,
+        output_width=project.output_width,
+        output_height=project.output_height,
+    )
     escaped_ass = escape_ffmpeg_filter_path(ass_path)
 
     output_path = settings.exports_dir / f"{project.id}_{clip.id}.mp4"
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    reframe_expr = _build_reframe_filter(clip.crop_mode, clip.crop_x)
+    reframe_expr = _build_reframe_filter(
+        clip.crop_mode, clip.crop_x, project.output_width, project.output_height
+    )
 
-    if len(effective_segments) == 1:
+    if asset_placements:
+        cmd = _build_asset_export_command(
+            ffmpeg,
+            source_path,
+            output_path,
+            ass_path,
+            project,
+            clip,
+            effective_segments,
+            asset_placements,
+        )
+    elif len(effective_segments) == 1:
         seg = effective_segments[0]
         filter_complex = f"[0:v]{reframe_expr},ass='{escaped_ass}'[vout]"
         cmd = [

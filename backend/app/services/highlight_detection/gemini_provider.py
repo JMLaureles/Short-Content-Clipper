@@ -57,6 +57,7 @@ class GeminiDetector(HighlightDetector):
         min_duration: float = 25.0,
         max_duration: float = 60.0,
         max_clips: int = 5,
+        overlap_threshold: float = 0.75,
     ) -> list[ClipSuggestion]:
         if not transcript_segments:
             return []
@@ -91,4 +92,5 @@ class GeminiDetector(HighlightDetector):
             max_duration=max_duration,
             max_clips=max_clips,
             mode=mode,
+            overlap_threshold=overlap_threshold,
         )

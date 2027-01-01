@@ -22,6 +22,21 @@ async def get_job_status(job_id: str) -> JobModel:
     return job
 
 
+@router.post("/{job_id}/cancel", response_model=JobModel)
+async def cancel_job(job_id: str) -> JobModel:
+    job = db.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    if job.kind not in ("process", "reanalyze"):
+        raise HTTPException(status_code=409, detail="Only processing jobs can be cancelled.")
+    if job.status in ("completed", "failed", "cancelled"):
+        raise HTTPException(status_code=409, detail="Job is already terminal.")
+    updated = db.request_job_cancellation(job_id)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return updated
+
+
 @router.get("/{job_id}/events")
 async def stream_job_events(job_id: str):
     job = db.get_job(job_id)

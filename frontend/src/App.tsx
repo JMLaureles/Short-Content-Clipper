@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import { SettingsModal } from "./components/SettingsModal";
 import { EditorPage } from "./pages/EditorPage";
+import { CaptionParityFixture } from "./pages/CaptionParityFixture";
 import { HomePage } from "./pages/HomePage";
 import { ProcessingPage } from "./pages/ProcessingPage";
 import type { JobModel, ProjectModel, SettingsStatus } from "./types";
@@ -11,17 +12,24 @@ type Route =
   | { view: "processing"; projectId: string; projectTitle: string; jobId: string }
   | { view: "editor"; projectId: string };
 
+const isCaptionParityFixture =
+  import.meta.env.DEV &&
+  new URLSearchParams(window.location.search).has("caption-parity");
+
 export default function App() {
   const [route, setRoute] = useState<Route>({ view: "home" });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<SettingsStatus | null>(null);
 
   useEffect(() => {
+    if (isCaptionParityFixture) return;
     api
       .getSettingsStatus()
       .then(setSettings)
       .catch(() => {});
   }, []);
+
+  if (isCaptionParityFixture) return <CaptionParityFixture />;
 
   const handleProjectStarted = (project: ProjectModel, job: JobModel) => {
     setRoute({
@@ -68,8 +76,17 @@ export default function App() {
       {route.view === "processing" && (
         <ProcessingPage
           projectTitle={route.projectTitle}
+          projectId={route.projectId}
           jobId={route.jobId}
           onCompleted={() => setRoute({ view: "editor", projectId: route.projectId })}
+          onJobStarted={(job) =>
+            setRoute({
+              view: "processing",
+              projectId: route.projectId,
+              projectTitle: route.projectTitle,
+              jobId: job.id,
+            })
+          }
           onBack={() => setRoute({ view: "home" })}
         />
       )}

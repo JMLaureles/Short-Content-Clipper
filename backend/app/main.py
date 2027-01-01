@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import db
-from .api import clips, exports, jobs, projects, settings as settings_api
+from .api import assets, clips, exports, jobs, projects, settings as settings_api
 from .config import ROOT_DIR, settings
 from .services.events import event_bus
 
@@ -39,6 +39,7 @@ app.add_middleware(
 )
 
 app.include_router(projects.router)
+app.include_router(assets.router)
 app.include_router(jobs.router)
 app.include_router(clips.router)
 app.include_router(exports.router)

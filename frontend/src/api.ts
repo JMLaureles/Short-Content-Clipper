@@ -1,11 +1,16 @@
 import type {
   AIProvider,
+  AssetPlacementModel,
+  AIEditProposal,
+  CaptionCue,
   ClipMode,
   ClipModel,
   JobModel,
   ProjectDetailResponse,
+  ProjectAssetModel,
   ProjectModel,
   SettingsStatus,
+  TranscriptionMode,
 } from "./types";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -42,6 +47,13 @@ export const api = {
     min_duration: number;
     max_duration: number;
     max_clips: number;
+    overlap_threshold: number;
+    transcription_mode: TranscriptionMode;
+    transcription_language?: string;
+    captions_enabled: boolean;
+    output_width: number;
+    output_height: number;
+    supplementalFiles?: File[];
   }) => {
     const form = new FormData();
     form.append("file", params.file);
@@ -53,6 +65,17 @@ export const api = {
     form.append("min_duration", String(params.min_duration));
     form.append("max_duration", String(params.max_duration));
     form.append("max_clips", String(params.max_clips));
+    form.append("overlap_threshold", String(params.overlap_threshold));
+    form.append("transcription_mode", params.transcription_mode);
+    if (params.transcription_language) {
+      form.append("transcription_language", params.transcription_language);
+    }
+    form.append("captions_enabled", String(params.captions_enabled));
+    form.append("output_width", String(params.output_width));
+    form.append("output_height", String(params.output_height));
+    params.supplementalFiles?.forEach((asset) =>
+      form.append("supplemental_files", asset)
+    );
     return request<{ project: ProjectModel; job: JobModel }>("/api/projects/upload", {
       method: "POST",
       body: form,
@@ -69,12 +92,30 @@ export const api = {
     min_duration: number;
     max_duration: number;
     max_clips: number;
+    overlap_threshold: number;
+    transcription_mode: TranscriptionMode;
+    transcription_language?: string;
+    captions_enabled: boolean;
+    output_width: number;
+    output_height: number;
+    supplementalFiles?: File[];
   }) =>
-    request<{ project: ProjectModel; job: JobModel }>("/api/projects/youtube", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
+    payload.supplementalFiles?.length
+      ? (() => {
+          const form = new FormData();
+          const { supplementalFiles, ...settings } = payload;
+          form.append("payload_json", JSON.stringify(settings));
+          supplementalFiles.forEach((asset) => form.append("supplemental_files", asset));
+          return request<{ project: ProjectModel; job: JobModel }>(
+            "/api/projects/youtube/with-assets",
+            { method: "POST", body: form }
+          );
+        })()
+      : request<{ project: ProjectModel; job: JobModel }>("/api/projects/youtube", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }),
 
   reanalyzeProject: (
     projectId: string,
@@ -86,6 +127,7 @@ export const api = {
       min_duration: number;
       max_duration: number;
       max_clips: number;
+      overlap_threshold: number;
     }
   ) =>
     request<{ project: ProjectModel; job: JobModel }>(`/api/projects/${projectId}/reanalyze`, {
@@ -94,9 +136,114 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  applyProposal: (projectId: string, proposalId: string) =>
+    request<{ proposal: AIEditProposal; clips: ClipModel[] }>(
+      `/api/projects/${projectId}/proposals/${proposalId}/apply`,
+      { method: "POST" }
+    ),
+
+  discardProposal: (projectId: string, proposalId: string) =>
+    request<{ proposal: AIEditProposal; clips: ClipModel[] }>(
+      `/api/projects/${projectId}/proposals/${proposalId}/discard`,
+      { method: "POST" }
+    ),
+
+  undoProposal: (projectId: string, proposalId: string) =>
+    request<{ proposal: AIEditProposal; clips: ClipModel[] }>(
+      `/api/projects/${projectId}/proposals/${proposalId}/undo`,
+      { method: "POST" }
+    ),
+
+  updateOutputDimensions: (projectId: string, output_width: number, output_height: number) =>
+    request<ProjectModel>(`/api/projects/${projectId}/output-dimensions`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ output_width, output_height }),
+    }),
+
+  uploadProjectAssets: (projectId: string, files: File[]) => {
+    const form = new FormData();
+    files.forEach((file) => form.append("files", file));
+    return request<ProjectAssetModel[]>(`/api/projects/${projectId}/assets`, {
+      method: "POST",
+      body: form,
+    });
+  },
+
+  updateProjectAsset: (projectId: string, assetId: string, description: string) =>
+    request<ProjectAssetModel>(`/api/projects/${projectId}/assets/${assetId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ description }),
+    }),
+
+  deleteProjectAsset: (projectId: string, assetId: string) =>
+    request<{ deleted: boolean }>(`/api/projects/${projectId}/assets/${assetId}`, {
+      method: "DELETE",
+    }),
+
+  createAssetPlacement: (
+    projectId: string,
+    payload: Omit<AssetPlacementModel, "id" | "project_id" | "asset_type" | "filename" | "asset_url" | "created_at" | "updated_at" | "enabled">
+  ) =>
+    request<AssetPlacementModel>(`/api/projects/${projectId}/asset-placements`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  updateAssetPlacement: (
+    projectId: string,
+    placementId: string,
+    payload: Partial<Pick<AssetPlacementModel, "start_time" | "end_time" | "asset_start_time" | "volume" | "canvas_x" | "canvas_y" | "canvas_width" | "canvas_height" | "opacity" | "enabled">>
+  ) =>
+    request<AssetPlacementModel>(
+      `/api/projects/${projectId}/asset-placements/${placementId}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  deleteAssetPlacement: (projectId: string, placementId: string) =>
+    request<{ deleted: boolean }>(
+      `/api/projects/${projectId}/asset-placements/${placementId}`,
+      { method: "DELETE" }
+    ),
+
+  updateCaptionCues: (projectId: string, cues: CaptionCue[]) =>
+    request<CaptionCue[]>(`/api/projects/${projectId}/captions`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        cues: cues.map((cue) => ({ ...cue, id: cue.id !== null && cue.id >= 0 ? cue.id : null })),
+      }),
+    }),
+
+  processProject: (
+    projectId: string,
+    payload: {
+      transcription_mode?: TranscriptionMode;
+      transcription_language?: string;
+      captions_enabled?: boolean;
+      force_retranscribe?: boolean;
+    }
+  ) =>
+    request<{ project: ProjectModel; job: JobModel }>(`/api/projects/${projectId}/process`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  cancelJob: (jobId: string) =>
+    request<JobModel>(`/api/jobs/${jobId}/cancel`, { method: "POST" }),
+
   createClip: (
     projectId: string,
     payload: {
+      id?: string;
+      layer_index?: number;
       title: string;
       start_time: number;
       end_time: number;
@@ -108,6 +255,13 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+    }),
+
+  splitClip: (clipId: string, split_time: number) =>
+    request<{ left: ClipModel; right: ClipModel }>(`/api/clips/${clipId}/split`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ split_time }),
     }),
 
   updateClip: (clipId: string, payload: Partial<ClipModel>) =>

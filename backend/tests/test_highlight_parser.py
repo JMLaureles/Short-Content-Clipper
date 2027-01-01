@@ -62,3 +62,48 @@ def test_snap_and_deduplicate_clips():
     # Snapped to word boundary minus tiny pre-roll
     assert result[0].start < 10.0
     assert result[0].end > 39.9
+
+
+def test_partial_overlap_keeps_distinct_transcript_content_and_threshold_is_configurable():
+    segments = [
+        TranscriptSegment(id=0, start=10, end=20, text="alpha opening idea"),
+        TranscriptSegment(id=1, start=20, end=30, text="shared middle context"),
+        TranscriptSegment(id=2, start=30, end=40, text="shared middle conclusion"),
+        TranscriptSegment(id=3, start=40, end=50, text="gamma closing thought"),
+    ]
+    suggestions = [
+        ClipSuggestion(start=10, end=40, title="First focus", reason="First", score=95),
+        ClipSuggestion(start=20, end=50, title="Different focus", reason="Second", score=90),
+    ]
+
+    distinct = snap_and_validate_clips(
+        suggestions=suggestions,
+        segments=segments,
+        words=[],
+        video_duration=60,
+        min_duration=20,
+        max_duration=40,
+        max_clips=5,
+        mode="multi",
+        overlap_threshold=0.65,
+    )
+    assert [clip.title for clip in distinct] == ["First focus", "Different focus"]
+
+    similar_segments = [
+        TranscriptSegment(id=0, start=10, end=50, text="the same repeated advice applies to every case")
+    ]
+    near_duplicates = snap_and_validate_clips(
+        suggestions=[
+            ClipSuggestion(start=10, end=40, title="Original", reason="First", score=95),
+            ClipSuggestion(start=11, end=39, title="Near duplicate", reason="Second", score=90),
+        ],
+        segments=similar_segments,
+        words=[],
+        video_duration=60,
+        min_duration=20,
+        max_duration=40,
+        max_clips=5,
+        mode="multi",
+        overlap_threshold=0.65,
+    )
+    assert [clip.title for clip in near_duplicates] == ["Original"]

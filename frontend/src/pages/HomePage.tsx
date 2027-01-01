@@ -11,8 +11,16 @@ import {
   Youtube,
 } from "lucide-react";
 import { api } from "../api";
+import { getOutputDimensionError, OutputDimensionsControl } from "../components/OutputDimensionsControl";
 import { DEFAULT_PROMPT, formatTime } from "../constants/defaults";
-import type { AIProvider, ClipMode, JobModel, ProjectModel, SettingsStatus } from "../types";
+import type {
+  AIProvider,
+  ClipMode,
+  JobModel,
+  ProjectModel,
+  SettingsStatus,
+  TranscriptionMode,
+} from "../types";
 
 interface Props {
   settings: SettingsStatus | null;
@@ -24,6 +32,7 @@ interface Props {
 export function HomePage({ settings, onOpenSettings, onProjectStarted, onOpenProject }: Props) {
   const [sourceTab, setSourceTab] = useState<"upload" | "youtube">("upload");
   const [file, setFile] = useState<File | null>(null);
+  const [supplementalFiles, setSupplementalFiles] = useState<File[]>([]);
   const [dragActive, setDragActive] = useState(false);
   const [youtubeUrl, setYoutubeUrl] = useState("");
   const [title, setTitle] = useState("");
@@ -31,13 +40,20 @@ export function HomePage({ settings, onOpenSettings, onProjectStarted, onOpenPro
   const [provider, setProvider] = useState<AIProvider>("ollama");
   const [mode, setMode] = useState<ClipMode>("multi");
   const [maxClips, setMaxClips] = useState(5);
+  const [overlapThreshold, setOverlapThreshold] = useState(0.75);
   const [minDuration, setMinDuration] = useState(25);
   const [maxDuration, setMaxDuration] = useState(60);
+  const [transcriptionMode, setTranscriptionMode] = useState<TranscriptionMode>("auto");
+  const [transcriptionLanguage, setTranscriptionLanguage] = useState("ja");
+  const [captionsEnabled, setCaptionsEnabled] = useState(true);
+  const [outputWidth, setOutputWidth] = useState(1080);
+  const [outputHeight, setOutputHeight] = useState(1920);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [recentProjects, setRecentProjects] = useState<ProjectModel[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const supplementalFileInputRef = useRef<HTMLInputElement>(null);
 
   const loadProjects = async () => {
     try {
@@ -68,6 +84,11 @@ export function HomePage({ settings, onOpenSettings, onProjectStarted, onOpenPro
       setError("Gemini API key is not configured yet. Open Settings to add it, or switch to Ollama.");
       return;
     }
+    const dimensionError = getOutputDimensionError(outputWidth, outputHeight);
+    if (dimensionError) {
+      setError(dimensionError);
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -83,6 +104,14 @@ export function HomePage({ settings, onOpenSettings, onProjectStarted, onOpenPro
               min_duration: minDuration,
               max_duration: maxDuration,
               max_clips: mode === "single" ? 1 : maxClips,
+              overlap_threshold: overlapThreshold,
+              transcription_mode: transcriptionMode,
+              transcription_language:
+                transcriptionMode === "specified" ? transcriptionLanguage : undefined,
+              captions_enabled: captionsEnabled,
+              output_width: outputWidth,
+              output_height: outputHeight,
+              supplementalFiles,
             })
           : await api.createYouTubeProject({
               url: youtubeUrl.trim(),
@@ -94,6 +123,14 @@ export function HomePage({ settings, onOpenSettings, onProjectStarted, onOpenPro
               min_duration: minDuration,
               max_duration: maxDuration,
               max_clips: mode === "single" ? 1 : maxClips,
+              overlap_threshold: overlapThreshold,
+              transcription_mode: transcriptionMode,
+              transcription_language:
+                transcriptionMode === "specified" ? transcriptionLanguage : undefined,
+              captions_enabled: captionsEnabled,
+              output_width: outputWidth,
+              output_height: outputHeight,
+              supplementalFiles,
             });
       onProjectStarted(res.project, res.job);
     } catch (err) {
@@ -276,6 +313,62 @@ export function HomePage({ settings, onOpenSettings, onProjectStarted, onOpenPro
               </div>
             )}
 
+            <section className="rounded-xl border border-zinc-800 bg-zinc-900/30 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-xs font-semibold text-zinc-200">Supplementary assets</h3>
+                  <p className="mt-1 text-[11px] text-zinc-500">
+                    Add footage, images, or audio for manual editing. AI receives filenames and descriptions only; it does not inspect media content.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => supplementalFileInputRef.current?.click()}
+                  className="shrink-0 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-200 hover:bg-zinc-800"
+                >
+                  Add assets
+                </button>
+                <input
+                  ref={supplementalFileInputRef}
+                  type="file"
+                  multiple
+                  accept="video/*,image/*,audio/*"
+                  className="hidden"
+                  onChange={(event) => {
+                    setSupplementalFiles((current) => [
+                      ...current,
+                      ...Array.from(event.target.files ?? []),
+                    ]);
+                    event.target.value = "";
+                  }}
+                />
+              </div>
+              {supplementalFiles.length > 0 && (
+                <ul className="space-y-1">
+                  {supplementalFiles.map((asset, index) => (
+                    <li
+                      key={`${asset.name}-${asset.size}-${index}`}
+                      className="flex items-center justify-between gap-3 rounded-lg bg-zinc-900 px-3 py-2 text-xs"
+                    >
+                      <span className="min-w-0 truncate text-zinc-300">{asset.name}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSupplementalFiles((current) =>
+                            current.filter((_, itemIndex) => itemIndex !== index)
+                          )
+                        }
+                        className="text-zinc-500 hover:text-rose-300"
+                        aria-label={`Remove ${asset.name}`}
+                      >
+                        Remove
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
             {/* Optional Project Title */}
             <div>
               <label className="block text-xs font-medium text-zinc-400 mb-1.5">
@@ -309,8 +402,74 @@ export function HomePage({ settings, onOpenSettings, onProjectStarted, onOpenPro
               />
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-900/40 p-3">
+                <label className="block text-xs font-medium text-zinc-200" htmlFor="transcription-mode">
+                  Transcription
+                </label>
+                <select
+                  id="transcription-mode"
+                  value={transcriptionMode}
+                  onChange={(e) => setTranscriptionMode(e.target.value as TranscriptionMode)}
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-white focus:border-violet-500 focus:outline-none"
+                >
+                  <option value="auto">Auto-detect language</option>
+                  <option value="specified">Specify language</option>
+                  <option value="off">Skip transcription</option>
+                </select>
+                {transcriptionMode === "specified" ? (
+                  <select
+                    aria-label="Whisper language"
+                    value={transcriptionLanguage}
+                    onChange={(e) => setTranscriptionLanguage(e.target.value)}
+                    className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-white focus:border-violet-500 focus:outline-none"
+                  >
+                    <option value="en">English</option>
+                    <option value="ja">Japanese</option>
+                    <option value="es">Spanish</option>
+                    <option value="fr">French</option>
+                    <option value="de">German</option>
+                    <option value="ko">Korean</option>
+                    <option value="zh">Chinese</option>
+                  </select>
+                ) : (
+                  <p className="text-[11px] text-zinc-500">
+                    {transcriptionMode === "off"
+                      ? "No transcript-based highlight analysis; time-based clips will be created."
+                      : "Whisper detects the spoken language automatically."}
+                  </p>
+                )}
+              </div>
+              <label className="flex items-start gap-3 rounded-xl border border-zinc-800 bg-zinc-900/40 p-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={captionsEnabled}
+                  onChange={(e) => setCaptionsEnabled(e.target.checked)}
+                  className="mt-0.5 accent-violet-500"
+                />
+                <span>
+                  <span className="block text-xs font-medium text-zinc-200">
+                    Generate speech captions
+                  </span>
+                  <span className="mt-1 block text-[11px] text-zinc-500">
+                    Independent of transcription and highlight analysis. Hook overlays remain enabled.
+                  </span>
+                </span>
+              </label>
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3">
+                <OutputDimensionsControl
+                  width={outputWidth}
+                  height={outputHeight}
+                  onChange={(width, height) => {
+                    setOutputWidth(width);
+                    setOutputHeight(height);
+                  }}
+                />
+              </div>
+            </div>
+
             {/* Options Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-1">
               <div className="space-y-1">
                 <label className="block text-[11px] uppercase tracking-wider text-zinc-500">
                   Clip Mode
@@ -370,7 +529,7 @@ export function HomePage({ settings, onOpenSettings, onProjectStarted, onOpenPro
 
               <div className="space-y-1">
                 <label className="block text-[11px] uppercase tracking-wider text-zinc-500">
-                  Max Clips
+                  Requested Clips
                 </label>
                 <input
                   type="number"
@@ -381,6 +540,30 @@ export function HomePage({ settings, onOpenSettings, onProjectStarted, onOpenPro
                   onChange={(e) => setMaxClips(Number(e.target.value))}
                   className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-white focus:border-violet-500 focus:outline-none disabled:opacity-50"
                 />
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  className="block text-[11px] uppercase tracking-wider text-zinc-500"
+                  htmlFor="overlap-threshold"
+                >
+                  Near-Duplicate Threshold
+                </label>
+                <input
+                  id="overlap-threshold"
+                  type="range"
+                  min={35}
+                  max={95}
+                  step={5}
+                  value={Math.round(overlapThreshold * 100)}
+                  onChange={(e) => setOverlapThreshold(Number(e.target.value) / 100)}
+                  className="w-full accent-violet-500"
+                  aria-label="Near-duplicate overlap threshold"
+                />
+                <p className="text-[10px] leading-relaxed text-zinc-500">
+                  Higher overlap and similar transcript text are both required to reject a clip.
+                  {` ${Math.round(overlapThreshold * 100)}%`}
+                </p>
               </div>
             </div>
 

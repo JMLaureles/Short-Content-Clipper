@@ -1,7 +1,11 @@
 from fastapi.testclient import TestClient
 
 from app import db
+from app import config
+from app.api import projects as projects_api
+from app.services import assets as assets_service
 from app.main import app
+from app.models import ClipModel, TranscriptData, WordToken
 
 
 client = TestClient(app)
@@ -62,3 +66,451 @@ def test_clip_crud_flow():
         assert rm.status_code == 200
     finally:
         db.delete_project(pid)
+
+
+def test_clip_split_api_preserves_edit_settings_and_rejects_unsupported_segments():
+    db.init_db()
+    pid = "test_clip_split"
+    db.create_project(
+        {
+            "id": pid,
+            "title": "Split clip",
+            "source_type": "upload",
+            "video_path": None,
+            "duration": 30,
+            "prompt": "Test",
+        }
+    )
+    original = db.create_clip(
+        pid,
+        {
+            "id": "split_original",
+            "title": "Original",
+            "start_time": 2,
+            "end_time": 20,
+            "hook_text": "Opening hook",
+            "caption_template_id": "neon_punch",
+            "crop_mode": "blur",
+            "crop_x": 0.4,
+        },
+    )
+    try:
+        split = client.post(f"/api/clips/{original.id}/split", json={"split_time": 9})
+        assert split.status_code == 200
+        left, right = split.json()["left"], split.json()["right"]
+        assert (left["start_time"], left["end_time"]) == (2, 9)
+        assert (right["start_time"], right["end_time"]) == (9, 20)
+        assert left["crop_mode"] == right["crop_mode"] == "blur"
+        assert left["caption_template_id"] == right["caption_template_id"] == "neon_punch"
+        assert left["hook_enabled"] is True
+        assert right["hook_enabled"] is False
+        assert right["hook_text"] == ""
+
+        invalid = client.post(f"/api/clips/{original.id}/split", json={"split_time": 2.1})
+        assert invalid.status_code == 422
+        assert len(db.list_clips(pid)) == 2
+
+        unsupported = db.create_clip(
+            pid,
+            {
+                "id": "split_multisegment",
+                "title": "Multi segment",
+                "start_time": 0,
+                "end_time": 10,
+                "segments": [{"start": 0, "end": 4}, {"start": 6, "end": 10}],
+            },
+        )
+        refused = client.post(
+            f"/api/clips/{unsupported.id}/split", json={"split_time": 5}
+        )
+        assert refused.status_code == 422
+        assert db.get_clip(unsupported.id).segments == unsupported.segments
+    finally:
+        db.delete_project(pid)
+
+
+def test_transcription_options_are_validated_and_persisted():
+    db.init_db()
+    invalid = client.post(
+        "/api/projects/youtube",
+        json={"url": "https://youtu.be/example", "transcription_mode": "specified"},
+    )
+    assert invalid.status_code == 422
+
+    project = db.create_project(
+        {
+            "id": "test_transcription_options",
+            "title": "Options",
+            "source_type": "upload",
+            "video_path": None,
+            "prompt": "Test",
+            "transcription_mode": "specified",
+            "transcription_language": "ja",
+            "captions_enabled": False,
+        }
+    )
+    try:
+        detail = client.get(f"/api/projects/{project.id}")
+        assert detail.status_code == 200
+        assert detail.json()["project"]["transcription_mode"] == "specified"
+        assert detail.json()["project"]["transcription_language"] == "ja"
+        assert detail.json()["project"]["captions_enabled"] is False
+    finally:
+        db.delete_project(project.id)
+
+
+def test_processing_jobs_are_locked_until_terminal_and_cancellable():
+    db.init_db()
+    pid = "test_processing_lock"
+    db.create_project(
+        {
+            "id": pid,
+            "title": "Processing lock",
+            "source_type": "upload",
+            "video_path": None,
+            "prompt": "Test",
+        }
+    )
+    first = db.create_processing_job("test_job_first", pid, "process")
+    try:
+        try:
+            db.create_processing_job("test_job_overlap", pid, "reanalyze")
+            assert False, "An active processing job must block another."
+        except ValueError:
+            pass
+
+        cancelled = client.post(f"/api/jobs/{first.id}/cancel")
+        assert cancelled.status_code == 200
+        assert cancelled.json()["cancel_requested"] is True
+        assert cancelled.json()["status"] == "queued"
+
+        db.update_job(first.id, status="cancelled")
+        second = db.create_processing_job("test_job_after_cancel", pid, "process")
+        assert second.status == "queued"
+    finally:
+        db.delete_project(pid)
+
+
+def test_output_dimensions_are_validated_and_persisted():
+    db.init_db()
+    pid = "test_output_dimensions"
+    db.create_project(
+        {
+            "id": pid,
+            "title": "Output dimensions",
+            "source_type": "upload",
+            "video_path": None,
+            "prompt": "Test",
+        }
+    )
+    try:
+        updated = client.patch(
+            f"/api/projects/{pid}/output-dimensions",
+            json={"output_width": 1920, "output_height": 1080},
+        )
+        assert updated.status_code == 200
+        assert updated.json()["output_width"] == 1920
+        assert updated.json()["output_height"] == 1080
+
+        invalid = client.patch(
+            f"/api/projects/{pid}/output-dimensions",
+            json={"output_width": 1081, "output_height": 1920},
+        )
+        assert invalid.status_code == 422
+        invalid_area = client.patch(
+            f"/api/projects/{pid}/output-dimensions",
+            json={"output_width": 7680, "output_height": 7680},
+        )
+        assert invalid_area.status_code == 422
+
+        persisted = db.get_project(pid)
+        assert persisted is not None
+        assert (persisted.output_width, persisted.output_height) == (1920, 1080)
+    finally:
+        db.delete_project(pid)
+
+
+def test_ai_clip_proposal_apply_discard_undo_contract():
+    db.init_db()
+    pid = "test_ai_clip_proposal"
+    project = db.create_project(
+        {
+            "id": pid,
+            "title": "AI proposal",
+            "source_type": "upload",
+            "video_path": None,
+            "duration": 30,
+            "prompt": "Test",
+            "overlap_threshold": 0.65,
+        }
+    )
+    before = db.create_clip(
+        pid,
+        {"id": "proposal_api_before", "title": "Existing clip", "start_time": 2, "end_time": 12},
+    )
+    job = db.create_processing_job("proposal_api_job", pid, "reanalyze")
+    proposed = ClipModel(
+        id="proposal_api_after",
+        project_id=pid,
+        layer_index=0,
+        title="Suggested clip",
+        start_time=10,
+        end_time=25,
+    )
+    proposal = db.create_ai_proposal(pid, job.id, [proposed], 2, "Only one candidate was valid.")
+    try:
+        detail = client.get(f"/api/projects/{pid}")
+        assert detail.status_code == 200
+        assert detail.json()["project"]["overlap_threshold"] == 0.65
+        assert detail.json()["ai_proposals"][0]["id"] == proposal.id
+        assert [clip["id"] for clip in detail.json()["clips"]] == [before.id]
+
+        applied = client.post(f"/api/projects/{pid}/proposals/{proposal.id}/apply")
+        assert applied.status_code == 200
+        assert applied.json()["proposal"]["status"] == "applied"
+        assert [clip["id"] for clip in applied.json()["clips"]] == [proposed.id]
+
+        undone = client.post(f"/api/projects/{pid}/proposals/{proposal.id}/undo")
+        assert undone.status_code == 200
+        assert undone.json()["proposal"]["status"] == "undone"
+        assert [clip["id"] for clip in undone.json()["clips"]] == [before.id]
+
+        discardable = db.create_ai_proposal(pid, job.id, [proposed], 2, None)
+        discarded = client.post(f"/api/projects/{pid}/proposals/{discardable.id}/discard")
+        assert discarded.status_code == 200
+        assert discarded.json()["proposal"]["status"] == "discarded"
+        assert [clip["id"] for clip in discarded.json()["clips"]] == [before.id]
+
+        invalid_threshold = client.post(
+            "/api/projects/youtube",
+            json={"url": "https://youtu.be/example", "overlap_threshold": 0.99},
+        )
+        assert invalid_threshold.status_code == 422
+        assert db.get_project(pid).overlap_threshold == 0.65
+    finally:
+        db.delete_project(pid)
+
+
+def test_caption_cues_are_initialized_edited_and_persisted_separately():
+    db.init_db()
+    pid = "test_caption_cues"
+    db.create_project(
+        {
+            "id": pid,
+            "title": "Caption cues",
+            "source_type": "upload",
+            "video_path": None,
+            "duration": 30,
+            "prompt": "Test",
+        }
+    )
+    original = TranscriptData(
+        project_id=pid,
+        full_text="Original transcript",
+        words=[WordToken(id=0, start=1, end=2, text="Original")],
+    )
+    db.save_transcript(original)
+    try:
+        detail = client.get(f"/api/projects/{pid}")
+        assert detail.status_code == 200
+        assert detail.json()["caption_cues"] == [
+            {"id": 0, "start": 1.0, "end": 2.0, "text": "Original"}
+        ]
+
+        updated = client.put(
+            f"/api/projects/{pid}/captions",
+            json={
+                "cues": [
+                    {"id": 0, "start": 1.25, "end": 2.5, "text": "Edited phrase"},
+                    {"start": 4.0, "end": 5.0, "text": "Added caption"},
+                ]
+            },
+        )
+        assert updated.status_code == 200
+        assert [cue["text"] for cue in updated.json()] == ["Edited phrase", "Added caption"]
+        assert updated.json()[1]["id"] is not None
+        assert db.get_transcript(pid).full_text == "Original transcript"
+
+        invalid = client.put(
+            f"/api/projects/{pid}/captions",
+            json={"cues": [{"start": 29.0, "end": 31.0, "text": "Outside source"}]},
+        )
+        assert invalid.status_code == 422
+        assert [cue.text for cue in db.list_caption_cues(pid)] == [
+            "Edited phrase",
+            "Added caption",
+        ]
+
+        cleared = client.put(f"/api/projects/{pid}/captions", json={"cues": []})
+        assert cleared.status_code == 200
+        reopened = client.get(f"/api/projects/{pid}")
+        assert reopened.status_code == 200
+        assert reopened.json()["caption_cues"] == []
+        assert db.get_transcript(pid).full_text == "Original transcript"
+    finally:
+        db.delete_project(pid)
+
+
+def test_asset_upload_placement_preview_metadata_and_project_scope(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "STORAGE_DIR", tmp_path / "asset-storage")
+    db.init_db()
+    monkeypatch.setattr(
+        assets_service,
+        "probe_media",
+        lambda _path: {
+            "duration": 12.0,
+            "width": 640,
+            "height": 360,
+            "fps": 30.0,
+            "has_audio": True,
+        },
+    )
+    pid = "asset_api_project"
+    db.create_project(
+        {
+            "id": pid,
+            "title": "Asset API",
+            "source_type": "upload",
+            "video_path": None,
+            "duration": 60.0,
+            "prompt": "Test",
+        }
+    )
+    try:
+        uploaded = client.post(
+            f"/api/projects/{pid}/assets",
+            files=[("files", ("broll.mp4", b"test-media", "video/mp4"))],
+        )
+        assert uploaded.status_code == 200
+        asset = uploaded.json()[0]
+        assert asset["asset_type"] == "footage"
+        assert asset["filename"] == "broll.mp4"
+        assert "path" not in asset
+
+        fetched = client.get(asset["asset_url"])
+        assert fetched.status_code == 200
+        assert fetched.content == b"test-media"
+        assert client.get(f"/api/projects/other_project/assets/{asset['id']}/file").status_code == 404
+
+        updated_asset = client.patch(
+            f"/api/projects/{pid}/assets/{asset['id']}",
+            json={"description": "A close-up shot"},
+        )
+        assert updated_asset.status_code == 200
+        assert updated_asset.json()["description"] == "A close-up shot"
+
+        placement_response = client.post(
+            f"/api/projects/{pid}/asset-placements",
+            json={
+                "asset_id": asset["id"],
+                "start_time": 10,
+                "end_time": 16,
+                "asset_start_time": 2,
+                "canvas_x": 0.1,
+                "canvas_y": 0.2,
+                "canvas_width": 0.5,
+                "canvas_height": 0.4,
+            },
+        )
+        assert placement_response.status_code == 200
+        placement = placement_response.json()
+        assert placement["asset_type"] == "footage"
+        assert placement["asset_url"] == asset["asset_url"]
+
+        invalid = client.patch(
+            f"/api/projects/{pid}/asset-placements/{placement['id']}",
+            json={"end_time": 61},
+        )
+        assert invalid.status_code == 422
+        assert db.get_asset_placement(placement["id"], pid).end_time == 16
+        invalid_transform = client.patch(
+            f"/api/projects/{pid}/asset-placements/{placement['id']}",
+            json={"canvas_x": 0.8},
+        )
+        assert invalid_transform.status_code == 422
+        assert db.get_asset_placement(placement["id"], pid).canvas_x == 0.1
+
+        detail = client.get(f"/api/projects/{pid}")
+        assert detail.status_code == 200
+        assert len(detail.json()["assets"]) == 1
+        assert len(detail.json()["asset_placements"]) == 1
+
+        deleted = client.delete(f"/api/projects/{pid}/assets/{asset['id']}")
+        assert deleted.status_code == 200
+        assert db.get_project_asset(asset["id"]) is None
+        assert db.get_asset_placement(placement["id"], pid) is None
+    finally:
+        db.delete_project(pid)
+
+
+def test_supplementary_assets_are_persisted_before_initial_processing(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "STORAGE_DIR", tmp_path / "initial-assets-storage")
+    db.init_db()
+    monkeypatch.setattr(
+        assets_service,
+        "probe_media",
+        lambda _path: {
+            "duration": 8.0,
+            "width": 320,
+            "height": 240,
+            "fps": 30.0,
+            "has_audio": True,
+        },
+    )
+
+    async def no_op_pipeline(_project_id, _job_id):
+        return None
+
+    monkeypatch.setattr(projects_api, "run_processing_pipeline", no_op_pipeline)
+    response = client.post(
+        "/api/projects/upload",
+        data={"prompt": "Make a short"},
+        files=[
+            ("file", ("primary.mp4", b"source", "video/mp4")),
+            ("supplemental_files", ("overlay.png", b"image", "image/png")),
+        ],
+    )
+    assert response.status_code == 200
+    project_id = response.json()["project"]["id"]
+    try:
+        detail = client.get(f"/api/projects/{project_id}")
+        assert detail.status_code == 200
+        assert [asset["filename"] for asset in detail.json()["assets"]] == ["overlay.png"]
+        assert detail.json()["project"]["video_path"].endswith(".mp4")
+    finally:
+        client.delete(f"/api/projects/{project_id}")
+
+
+def test_youtube_initial_assets_use_multipart_creation_route(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "STORAGE_DIR", tmp_path / "youtube-assets-storage")
+    db.init_db()
+    monkeypatch.setattr(
+        assets_service,
+        "probe_media",
+        lambda _path: {
+            "duration": 3.0,
+            "width": 320,
+            "height": 240,
+            "fps": 30.0,
+            "has_audio": False,
+        },
+    )
+
+    async def no_op_pipeline(_project_id, _job_id):
+        return None
+
+    monkeypatch.setattr(projects_api, "run_processing_pipeline", no_op_pipeline)
+    response = client.post(
+        "/api/projects/youtube/with-assets",
+        data={"payload_json": '{"url":"https://youtu.be/example"}'},
+        files=[("supplemental_files", ("opening.mp4", b"b-roll", "video/mp4"))],
+    )
+    assert response.status_code == 200
+    project_id = response.json()["project"]["id"]
+    try:
+        detail = client.get(f"/api/projects/{project_id}")
+        assert detail.status_code == 200
+        assert detail.json()["project"]["source_type"] == "youtube"
+        assert detail.json()["assets"][0]["asset_type"] == "footage"
+    finally:
+        client.delete(f"/api/projects/{project_id}")

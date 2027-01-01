@@ -42,6 +42,10 @@ class Settings(BaseSettings):
         return STORAGE_DIR / "uploads"
 
     @property
+    def assets_dir(self) -> Path:
+        return STORAGE_DIR / "assets"
+
+    @property
     def audio_dir(self) -> Path:
         return STORAGE_DIR / "audio"
 
@@ -65,6 +69,7 @@ class Settings(BaseSettings):
         for d in (
             STORAGE_DIR,
             self.uploads_dir,
+            self.assets_dir,
             self.audio_dir,
             self.transcripts_dir,
             self.subtitles_dir,

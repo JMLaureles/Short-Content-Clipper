@@ -1,15 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, GripHorizontal, Layers } from "lucide-react";
+import { ChevronLeft, ChevronRight, GripHorizontal, Layers, ZoomIn, ZoomOut } from "lucide-react";
 import { LAYER_COLORS, formatTime } from "../constants/defaults";
-import type { ClipModel } from "../types";
+import type { AssetPlacementModel, CaptionCue, ClipModel } from "../types";
 
 interface Props {
   clips: ClipModel[];
+  captionCues: CaptionCue[];
+  assetPlacements: AssetPlacementModel[];
   activeClip: ClipModel | null;
   duration: number;
   currentTime: number;
   onSelectClip: (clipId: string) => void;
   onSeek: (time: number) => void;
+  onCaptionCuesChange: (cues: CaptionCue[]) => void;
+  onWorkAreaStart: (clipId: string) => void;
   onWorkAreaChange: (clipId: string, start: number, end: number, commit: boolean) => void;
 }
 
@@ -24,14 +28,21 @@ function clampHeight(value: number): number {
 
 export function TimelineWorkArea({
   clips,
+  captionCues,
+  assetPlacements,
   activeClip,
   duration,
   currentTime,
   onSelectClip,
   onSeek,
+  onCaptionCuesChange,
+  onWorkAreaStart,
   onWorkAreaChange,
 }: Props) {
   const trackAreaRef = useRef<HTMLDivElement>(null);
+  const trackScrollRef = useRef<HTMLDivElement>(null);
+  const rulerScrollRef = useRef<HTMLDivElement>(null);
+  const didDragCaptionCueRef = useRef(false);
   const [panelHeight, setPanelHeight] = useState<number>(() => {
     try {
       const saved = Number(localStorage.getItem(HEIGHT_STORAGE_KEY));
@@ -42,6 +53,16 @@ export function TimelineWorkArea({
     return DEFAULT_HEIGHT;
   });
   const [isResizing, setIsResizing] = useState(false);
+  const [timelineZoom, setTimelineZoom] = useState(1);
+  const [viewportWidth, setViewportWidth] = useState(0);
+
+  useEffect(() => {
+    const element = trackScrollRef.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => setViewportWidth(entry.contentRect.width));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const onWinResize = () => setPanelHeight((h) => clampHeight(h));
@@ -78,8 +99,35 @@ export function TimelineWorkArea({
   };
 
   const safeDuration = Math.max(duration, activeClip?.end_time ?? 10, 1);
+  const timelineWidth = Math.max(1, viewportWidth) * timelineZoom;
 
   const timeToPct = (t: number) => Math.max(0, Math.min(100, (t / safeDuration) * 100));
+
+  const syncHorizontalScroll = (
+    source: React.RefObject<HTMLDivElement | null>,
+    target: React.RefObject<HTMLDivElement | null>
+  ) => {
+    if (source.current && target.current) target.current.scrollLeft = source.current.scrollLeft;
+  };
+
+  const zoomTo = (nextZoom: number) => {
+    const scroll = trackScrollRef.current;
+    const playheadX = (currentTime / safeDuration) * timelineWidth;
+    const playheadViewportX = scroll ? playheadX - scroll.scrollLeft : 0;
+    setTimelineZoom(nextZoom);
+    requestAnimationFrame(() => {
+      const nextScroll = trackScrollRef.current;
+      if (!nextScroll) return;
+      const nextWidth = Math.max(1, viewportWidth) * nextZoom;
+      const nextPlayheadX = (currentTime / safeDuration) * nextWidth;
+      const maxScroll = Math.max(0, nextWidth - nextScroll.clientWidth);
+      nextScroll.scrollLeft = Math.max(
+        0,
+        Math.min(maxScroll, nextPlayheadX - playheadViewportX)
+      );
+      if (rulerScrollRef.current) rulerScrollRef.current.scrollLeft = nextScroll.scrollLeft;
+    });
+  };
 
   const clientXToTime = (clientX: number): number => {
     const rect = trackAreaRef.current?.getBoundingClientRect();
@@ -95,6 +143,7 @@ export function TimelineWorkArea({
   ) => {
     e.stopPropagation();
     e.preventDefault();
+    onWorkAreaStart(clip.id);
     const origX = e.clientX;
     const origStart = clip.start_time;
     const origEnd = clip.end_time;
@@ -128,6 +177,58 @@ export function TimelineWorkArea({
     window.addEventListener("pointerup", onUp);
   };
 
+  const startCaptionCueDrag = (
+    e: React.PointerEvent,
+    cue: CaptionCue,
+    edge: "start" | "end" | "move"
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    didDragCaptionCueRef.current = false;
+    const origX = e.clientX;
+    const origStart = cue.start;
+    const origEnd = cue.end;
+    const width = trackAreaRef.current?.getBoundingClientRect().width || 1;
+    let latestStart = origStart;
+    let latestEnd = origEnd;
+
+    const updateCue = () => {
+      onCaptionCuesChange(
+        captionCues.map((item) =>
+          item.id === cue.id ? { ...item, start: latestStart, end: latestEnd } : item
+        )
+      );
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (Math.abs(ev.clientX - origX) > 2) didDragCaptionCueRef.current = true;
+      const delta = ((ev.clientX - origX) / width) * safeDuration;
+      if (edge === "move") {
+        const length = origEnd - origStart;
+        latestStart = Math.max(0, Math.min(safeDuration - length, origStart + delta));
+        latestEnd = latestStart + length;
+      } else if (edge === "start") {
+        latestStart = Math.max(0, Math.min(origEnd - 0.05, clientXToTime(ev.clientX)));
+      } else {
+        latestEnd = Math.min(safeDuration, Math.max(origStart + 0.05, clientXToTime(ev.clientX)));
+      }
+      latestStart = Number(latestStart.toFixed(2));
+      latestEnd = Number(latestEnd.toFixed(2));
+      updateCue();
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      updateCue();
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
   const handleRulerClick = (e: React.MouseEvent) => {
     const t = clientXToTime(e.clientX);
     onSeek(t);
@@ -145,8 +246,16 @@ export function TimelineWorkArea({
     }
   };
 
-  // Generate 7 ruler ticks
-  const ticks = Array.from({ length: 7 }, (_, i) => (safeDuration / 6) * i);
+  const targetTickSeconds = (safeDuration * 88) / timelineWidth;
+  const magnitude = 10 ** Math.floor(Math.log10(Math.max(0.001, targetTickSeconds)));
+  const tickStep =
+    [1, 2, 5, 10].map((factor) => factor * magnitude).find((step) => step >= targetTickSeconds) ??
+    magnitude * 10;
+  const ticks = Array.from(
+    { length: Math.floor(safeDuration / tickStep) + 1 },
+    (_, index) => index * tickStep
+  );
+  if (ticks[ticks.length - 1] < safeDuration) ticks.push(safeDuration);
 
   return (
     <div
@@ -184,6 +293,39 @@ export function TimelineWorkArea({
               — Drag handles to trim <strong className="text-zinc-300">{activeClip.title}</strong>
             </span>
           )}
+        </div>
+
+        <div className="flex items-center gap-1 text-[11px]">
+          <button
+            onClick={() => zoomTo(Math.max(1, Number((timelineZoom / 1.5).toFixed(2))))}
+            disabled={timelineZoom <= 1}
+            className="rounded bg-zinc-800 p-1 text-zinc-300 hover:bg-zinc-700 disabled:opacity-40"
+            title="Zoom out timeline"
+          >
+            <ZoomOut className="h-3.5 w-3.5" />
+          </button>
+          <button
+            onClick={() => {
+              zoomTo(1);
+              if (trackScrollRef.current) trackScrollRef.current.scrollLeft = 0;
+              if (rulerScrollRef.current) rulerScrollRef.current.scrollLeft = 0;
+            }}
+            className="rounded bg-zinc-800 px-2 py-1 text-zinc-300 hover:bg-zinc-700"
+            title="Fit the complete source timeline"
+          >
+            Fit
+          </button>
+          <span className="w-10 text-center font-mono text-zinc-400">
+            {Math.round(timelineZoom * 100)}%
+          </span>
+          <button
+            onClick={() => zoomTo(Math.min(8, Number((timelineZoom * 1.5).toFixed(2))))}
+            disabled={timelineZoom >= 8}
+            className="rounded bg-zinc-800 p-1 text-zinc-300 hover:bg-zinc-700 disabled:opacity-40"
+            title="Zoom in timeline"
+          >
+            <ZoomIn className="h-3.5 w-3.5" />
+          </button>
         </div>
 
         {activeClip && (
@@ -265,26 +407,33 @@ export function TimelineWorkArea({
           Timeline
         </div>
         <div
-          onClick={handleRulerClick}
-          className="relative flex-1 min-w-0 h-6 cursor-pointer"
+          ref={rulerScrollRef}
+          onScroll={() => syncHorizontalScroll(rulerScrollRef, trackScrollRef)}
+          className="flex-1 min-w-0 overflow-x-auto overflow-y-hidden"
         >
-          {ticks.map((t, i) => (
-            <div
-              key={i}
-              className="absolute top-0 bottom-0 flex flex-col justify-end pb-0.5 text-[10px] font-mono text-zinc-500"
-              style={{
-                left: `${timeToPct(t)}%`,
-                transform: i === 6 ? "translateX(-100%)" : i === 0 ? "none" : "translateX(-50%)",
-              }}
-            >
-              <span>{formatTime(t)}</span>
-            </div>
-          ))}
           <div
-            className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-rose-400 z-20"
-            style={{ left: `${timeToPct(currentTime)}%` }}
+            onClick={handleRulerClick}
+            className="relative h-6 cursor-pointer"
+            style={{ width: `${timelineWidth}px` }}
           >
-            <div className="w-2.5 h-2.5 -ml-[4px] bg-rose-400 rotate-45 -mt-0.5 rounded-[1px]" />
+            {ticks.map((t, i) => (
+              <div
+                key={i}
+                className="absolute top-0 bottom-0 flex flex-col justify-end pb-0.5 text-[10px] font-mono text-zinc-500"
+                style={{
+                  left: `${timeToPct(t)}%`,
+                  transform: i === ticks.length - 1 ? "translateX(-100%)" : i === 0 ? "none" : "translateX(-50%)",
+                }}
+              >
+                <span>{formatTime(t)}</span>
+              </div>
+            ))}
+            <div
+              className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-rose-400 z-20"
+              style={{ left: `${timeToPct(currentTime)}%` }}
+            >
+              <div className="w-2.5 h-2.5 -ml-[4px] bg-rose-400 rotate-45 -mt-0.5 rounded-[1px]" />
+            </div>
           </div>
         </div>
       </div>
@@ -310,10 +459,38 @@ export function TimelineWorkArea({
                 </button>
               );
             })}
+            <div className="w-full h-9 px-2.5 flex items-center text-left border-b border-zinc-900 text-cyan-300">
+              <span className="w-2 h-2 rounded-sm bg-cyan-400 shrink-0" />
+              <span className="ml-2 text-[11px] font-medium truncate">Captions</span>
+            </div>
+            {(["footage", "image", "audio"] as const).map((type) => (
+              <div
+                key={type}
+                className={`w-full h-8 px-2.5 flex items-center gap-2 border-b border-zinc-900 ${
+                  type === "audio" ? "text-amber-300" : "text-emerald-300"
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-sm ${
+                    type === "audio" ? "bg-amber-400" : "bg-emerald-400"
+                  }`}
+                />
+                <span className="text-[11px] font-medium capitalize truncate">{type}</span>
+              </div>
+            ))}
           </div>
 
           {/* Interactive Track Bars */}
-          <div ref={trackAreaRef} className="relative flex-1 min-w-0 select-none">
+          <div
+            ref={trackScrollRef}
+            onScroll={() => syncHorizontalScroll(trackScrollRef, rulerScrollRef)}
+            className="flex-1 min-w-0 overflow-x-auto overflow-y-hidden"
+          >
+          <div
+            ref={trackAreaRef}
+            className="relative select-none"
+            style={{ width: `${timelineWidth}px` }}
+          >
             {/* Highlighted Active Work Area Backdrop */}
             {activeClip && (
               <div
@@ -384,11 +561,82 @@ export function TimelineWorkArea({
               );
             })}
 
+            <div className="relative h-9 border-b border-zinc-900/80 bg-cyan-950/10">
+              {captionCues.map((cue, index) => {
+                const leftPct = timeToPct(cue.start);
+                const widthPct = Math.max(0.7, timeToPct(cue.end) - leftPct);
+                return (
+                  <div
+                    key={cue.id ?? `caption-${index}`}
+                    onPointerDown={(event) => startCaptionCueDrag(event, cue, "move")}
+                    onClick={() => {
+                      if (didDragCaptionCueRef.current) {
+                        didDragCaptionCueRef.current = false;
+                        return;
+                      }
+                      onSeek(cue.start);
+                    }}
+                    title={`${formatTime(cue.start, true)}–${formatTime(cue.end, true)} ${cue.text}`}
+                    style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                    className="absolute top-1 bottom-1 flex cursor-grab items-stretch overflow-hidden rounded border border-cyan-500/50 bg-cyan-500/20 text-left text-[9px] text-cyan-100 hover:bg-cyan-500/35 active:cursor-grabbing"
+                  >
+                    <div
+                      onPointerDown={(event) => startCaptionCueDrag(event, cue, "start")}
+                      title="Drag to change caption start"
+                      className="w-1.5 shrink-0 cursor-ew-resize bg-cyan-300/50 hover:bg-cyan-200"
+                    />
+                    <span className="min-w-0 flex-1 truncate px-1 py-1">{cue.text}</span>
+                    <div
+                      onPointerDown={(event) => startCaptionCueDrag(event, cue, "end")}
+                      title="Drag to change caption end"
+                      className="w-1.5 shrink-0 cursor-ew-resize bg-cyan-300/50 hover:bg-cyan-200"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+
+            {(["footage", "image", "audio"] as const).map((type) => (
+              <div
+                key={type}
+                className={`relative h-8 border-b border-zinc-900/80 ${
+                  type === "audio" ? "bg-amber-950/10" : "bg-emerald-950/10"
+                }`}
+              >
+                {assetPlacements
+                  .filter((placement) => placement.asset_type === type)
+                  .map((placement) => {
+                    const leftPct = timeToPct(placement.start_time);
+                    const widthPct = Math.max(
+                      0.8,
+                      timeToPct(placement.end_time) - leftPct
+                    );
+                    return (
+                      <button
+                        key={placement.id}
+                        type="button"
+                        onClick={() => onSeek(placement.start_time)}
+                        title={`${placement.filename} · ${formatTime(placement.start_time)}–${formatTime(placement.end_time)}`}
+                        style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                        className={`absolute top-1 bottom-1 truncate rounded border px-1 text-left text-[9px] ${
+                          type === "audio"
+                            ? "border-amber-500/60 bg-amber-500/25 text-amber-100"
+                            : "border-emerald-500/60 bg-emerald-500/25 text-emerald-100"
+                        } ${placement.enabled ? "" : "opacity-40"}`}
+                      >
+                        {placement.filename}
+                      </button>
+                    );
+                  })}
+              </div>
+            ))}
+
             {/* Playhead */}
             <div
               className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-rose-400 z-20"
               style={{ left: `${timeToPct(currentTime)}%` }}
             />
+          </div>
           </div>
         </div>
       </div>

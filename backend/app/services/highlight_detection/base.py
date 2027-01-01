@@ -45,6 +45,7 @@ class HighlightDetector(ABC):
         min_duration: float = 25.0,
         max_duration: float = 60.0,
         max_clips: int = 5,
+        overlap_threshold: float = 0.75,
     ) -> list[ClipSuggestion]:
         ...
 
@@ -96,9 +97,9 @@ def build_system_instruction(
     max_clips: int,
 ) -> str:
     target_desc = (
-        f"exactly 1 best standalone short clip"
+        "exactly 1 best standalone short clip"
         if mode == "single"
-        else f"up to {max_clips} distinct, non-overlapping standalone short clips"
+        else f"a target of {max_clips} distinct standalone short clips"
     )
     return (
         "You are an expert short-form video editor selecting viral, self-contained moments for "
@@ -111,6 +112,8 @@ def build_system_instruction(
         "- Make complete sense without watching the rest of the video.\n"
         "- End cleanly on a complete, satisfying thought.\n"
         "- Use exact numeric seconds from the transcript timestamps (start, end).\n"
+        "- Partial time overlap is allowed when clips focus on meaningfully different content; do not return near-duplicate moments.\n"
+        "Return fewer clips only when the transcript does not contain enough distinct moments that meet the duration and quality constraints.\n"
         "Score each clip 0-100 using: Hook (25%), Emotional engagement (20%), "
         "Information value (20%), Standalone context (20%), Strong ending (15%).\n"
         "Include concise hook_text (3-8 words) suitable as an opening caption overlay.\n"
@@ -141,12 +144,12 @@ def build_user_message(
     max_duration: float,
     max_clips: int,
 ) -> str:
-    clip_count_text = "1 clip" if mode == "single" else f"up to {max_clips} clips"
+    clip_count_text = "1 clip" if mode == "single" else f"{max_clips} clips (requested target)"
     return (
         f"Creator instructions:\n{user_prompt.strip()}\n\n"
         f"Video total duration: {video_duration:.1f}s\n"
         f"Transcript window: {chunk_start:.1f}s to {chunk_end:.1f}s\n"
-        f"Target: {clip_count_text}, each {min_duration:.0f}-{max_duration:.0f}s.\n\n"
+        f"Requested target: {clip_count_text}, each {min_duration:.0f}-{max_duration:.0f}s.\n\n"
         f"Timestamped transcript:\n{chunk_text}\n\n"
         "Return JSON with a top-level `clips` array."
     )
@@ -188,6 +191,8 @@ def snap_and_validate_clips(
     max_duration: float,
     max_clips: int,
     mode: Literal["multi", "single"],
+    overlap_threshold: float = 0.75,
+    content_similarity_threshold: float = 0.8,
 ) -> list[ClipSuggestion]:
     if not suggestions:
         return []
@@ -241,20 +246,33 @@ def snap_and_validate_clips(
             )
         )
 
-    # Sort best-first and remove heavily overlapping clips
+    def content_tokens(clip: ClipSuggestion) -> set[str]:
+        text = " ".join(
+            segment.text
+            for segment in segments
+            if segment.start < clip.end and segment.end > clip.start
+        )
+        return set(re.findall(r"\w+", text.casefold()))
+
+    # Keep partial overlaps when the transcript shows that their content differs.
     snapped.sort(key=lambda c: c.score, reverse=True)
     deduped: list[ClipSuggestion] = []
     for cand in snapped:
-        overlaps = False
+        duplicate = False
         cand_dur = max(0.1, cand.end - cand.start)
+        cand_tokens = content_tokens(cand)
         for kept in deduped:
             overlap = min(cand.end, kept.end) - max(cand.start, kept.start)
-            if overlap > 0:
-                min_dur = min(cand_dur, max(0.1, kept.end - kept.start))
-                if overlap / min_dur > 0.35:
-                    overlaps = True
-                    break
-        if not overlaps:
+            if overlap <= 0:
+                continue
+            overlap_ratio = overlap / min(cand_dur, max(0.1, kept.end - kept.start))
+            kept_tokens = content_tokens(kept)
+            union = cand_tokens | kept_tokens
+            similarity = len(cand_tokens & kept_tokens) / len(union) if union else 0.0
+            if overlap_ratio >= overlap_threshold and similarity >= content_similarity_threshold:
+                duplicate = True
+                break
+        if not duplicate:
             deduped.append(cand)
 
     limit = 1 if mode == "single" else max(1, max_clips)

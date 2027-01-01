@@ -101,10 +101,18 @@ def download_youtube_video(
     if ffmpeg_path:
         ydl_opts["ffmpeg_location"] = str(Path(ffmpeg_path).parent)
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(url, download=True)
-        title = (info.get("title") or "YouTube Video").strip()
-        filename = ydl.prepare_filename(info)
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+            title = (info.get("title") or "YouTube Video").strip()
+            filename = ydl.prepare_filename(info)
+    except yt_dlp.utils.DownloadError as exc:
+        raise RuntimeError(
+            f"YouTube download failed: {exc}. Check that the URL is correct and the video is "
+            "publicly accessible. Private or age-restricted videos may require authentication "
+            "that this app does not configure; upload an authorized local copy instead, or "
+            "retry if the issue was temporary."
+        ) from exc
 
     candidate = Path(filename)
     mp4_candidate = settings.uploads_dir / f"{project_id}.mp4"

@@ -301,12 +301,15 @@ def generate_ass_subtitles(
     words: list[WordToken],
     output_path: Path,
     effective_segments: list[TimeSegment] | None = None,
+    include_speech_captions: bool = True,
+    output_width: int = 1080,
+    output_height: int = 1920,
 ) -> Path:
     tpl = get_template(clip.caption_template_id)
     segs = effective_segments or compute_effective_segments(clip, words)
     total_duration = sum(max(0.0, s.end - s.start) for s in segs)
 
-    remapped = collect_remapped_words(clip, words, segs)
+    remapped = collect_remapped_words(clip, words, segs) if include_speech_captions else []
     overrides = clip.caption_overrides
     uppercase = tpl.uppercase if overrides.uppercase is None else bool(overrides.uppercase)
     words_per_line = overrides.words_per_line or tpl.words_per_line
@@ -317,12 +320,16 @@ def generate_ass_subtitles(
     back_ass = hex_to_ass_color(tpl.bg_color, tpl.bg_alpha if tpl.bg_box else 160)
     border_style = 3 if tpl.bg_box else 1
     bold_flag = -1 if tpl.bold else 0
+    scale = output_height / 1920
+    font_size = max(1, round(tpl.font_size * scale))
+    margin_x = round(70 * output_width / 1080)
+    margin_v = round(tpl.margin_v * scale)
 
     lines: list[str] = [
         "[Script Info]",
         "ScriptType: v4.00+",
-        "PlayResX: 1080",
-        "PlayResY: 1920",
+        f"PlayResX: {output_width}",
+        f"PlayResY: {output_height}",
         "WrapStyle: 2",
         "ScaledBorderAndShadow: yes",
         "",
@@ -334,15 +341,15 @@ def generate_ass_subtitles(
             "Alignment, MarginL, MarginR, MarginV, Encoding"
         ),
         (
-            f"Style: Caption,{tpl.font_name},{tpl.font_size},"
+            f"Style: Caption,{tpl.font_name},{font_size},"
             f"{primary_ass},{highlight_ass},{outline_ass},{back_ass},"
-            f"{bold_flag},0,0,0,100,100,0,0,{border_style},{tpl.outline_width:.1f},{tpl.shadow:.1f},"
-            f"{tpl.alignment},70,70,{tpl.margin_v},1"
+            f"{bold_flag},0,0,0,100,100,0,0,{border_style},{tpl.outline_width * scale:.1f},{tpl.shadow * scale:.1f},"
+            f"{tpl.alignment},{margin_x},{margin_x},{margin_v},1"
         ),
         # Hook banner style rendered cleanly in top safe zone without Windows drawtext escaping issues
         (
-            "Style: Hook,Arial Black,58,&H00FFFFFF,&H00FFFFFF,&H00000000,&H66000000,"
-            "-1,0,0,0,100,100,0,0,3,18,0,8,90,90,220,1"
+            f"Style: Hook,Arial Black,{max(1, round(58 * scale))},&H00FFFFFF,&H00FFFFFF,&H00000000,&H66000000,"
+            f"-1,0,0,0,100,100,0,0,3,{18 * scale:.1f},0,8,{margin_x},{margin_x},{round(220 * scale)},1"
         ),
         "",
         "[Events]",
@@ -396,7 +403,7 @@ def generate_ass_subtitles(
 
     # Pre-compute fixed explicit line break positions per group so libass never
     # toggles between 1 line and 2 lines when the active word highlights.
-    usable_width_px = 1080 - 140  # PlayResX minus MarginL + MarginR
+    usable_width_px = output_width - 2 * margin_x
     avg_char_factor = 0.66 if uppercase else 0.54
     max_chars_per_line = max(8, int(usable_width_px / max(1.0, tpl.font_size * avg_char_factor)))
 

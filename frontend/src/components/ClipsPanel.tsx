@@ -1,10 +1,12 @@
 import { CheckSquare, Plus, Sparkles, Square, Trash2 } from "lucide-react";
 import { LAYER_COLORS, formatTime } from "../constants/defaults";
-import type { ClipModel } from "../types";
+import type { ClipModel, HighlightAnalysisStatus } from "../types";
 
 interface Props {
   clips: ClipModel[];
   activeClipId: string | null;
+  fallbackStatus: HighlightAnalysisStatus;
+  shortfallNotice: string | null;
   onSelect: (clipId: string) => void;
   onToggleEnabled: (clip: ClipModel) => void;
   onDelete: (clip: ClipModel) => void;
@@ -14,6 +16,8 @@ interface Props {
 export function ClipsPanel({
   clips,
   activeClipId,
+  fallbackStatus,
+  shortfallNotice,
   onSelect,
   onToggleEnabled,
   onDelete,
@@ -37,6 +41,18 @@ export function ClipsPanel({
           Add
         </button>
       </div>
+      {fallbackStatus.startsWith("fallback_") && (
+        <div className="mx-3 mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[10px] leading-relaxed text-amber-200">
+          {fallbackStatus === "fallback_no_transcript"
+            ? "Time-based fallback clips. Transcript-based AI highlight analysis was not performed."
+            : "Time-based fallback clips. Transcript analysis returned no usable clip candidates."}
+        </div>
+      )}
+      {shortfallNotice && (
+        <div className="mx-3 mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[10px] leading-relaxed text-amber-200">
+          {shortfallNotice}
+        </div>
+      )}
 
       <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2">
         {clips.length === 0 && (

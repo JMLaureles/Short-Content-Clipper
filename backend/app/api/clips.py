@@ -7,7 +7,14 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
 from .. import db
-from ..models import ClipCreateRequest, ClipModel, ClipUpdateRequest, TimeSegment
+from ..models import (
+    ClipCreateRequest,
+    ClipModel,
+    ClipSplitResponse,
+    ClipUpdateRequest,
+    SplitClipRequest,
+    TimeSegment,
+)
 
 
 router = APIRouter(tags=["clips"])
@@ -20,6 +27,8 @@ async def add_manual_clip(project_id: str, payload: ClipCreateRequest) -> ClipMo
         raise HTTPException(status_code=404, detail="Project not found.")
     if payload.end_time <= payload.start_time:
         raise HTTPException(status_code=400, detail="End time must be greater than start time.")
+    if payload.id and db.get_clip(payload.id):
+        raise HTTPException(status_code=409, detail="Clip ID is already in use.")
     max_dur = project.duration if project.duration > 0 else payload.end_time
     start = max(0.0, min(payload.start_time, max_dur))
     end = max(start + 0.5, min(payload.end_time, max_dur if project.duration > 0 else payload.end_time))
@@ -27,7 +36,8 @@ async def add_manual_clip(project_id: str, payload: ClipCreateRequest) -> ClipMo
     return db.create_clip(
         project_id,
         {
-            "id": uuid.uuid4().hex[:12],
+            "id": payload.id or uuid.uuid4().hex[:12],
+            "layer_index": payload.layer_index,
             "title": payload.title.strip() or "Manual Clip",
             "hook_text": payload.hook_text.strip(),
             "start_time": round(start, 2),
@@ -59,6 +69,24 @@ async def update_clip(clip_id: str, payload: ClipUpdateRequest) -> ClipModel:
     if not updated:
         raise HTTPException(status_code=404, detail="Clip not found.")
     return updated
+
+
+@router.post("/api/clips/{clip_id}/split", response_model=ClipSplitResponse)
+async def split_existing_clip(
+    clip_id: str, payload: SplitClipRequest
+) -> ClipSplitResponse:
+    existing = db.get_clip(clip_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Clip not found.")
+    try:
+        left, right = db.split_clip(existing.project_id, clip_id, payload.split_time)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if existing.export_path:
+        Path(existing.export_path).unlink(missing_ok=True)
+    return ClipSplitResponse(left=left, right=right)
 
 
 @router.delete("/api/clips/{clip_id}")

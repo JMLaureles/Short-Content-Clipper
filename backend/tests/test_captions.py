@@ -2,6 +2,7 @@ from pathlib import Path
 
 from app.models import CaptionOverride, ClipModel, TimeSegment, WordToken
 from app.services.captions import (
+    collect_remapped_words,
     compute_effective_segments,
     escape_ffmpeg_filter_path,
     format_ass_time,
@@ -58,6 +59,25 @@ def test_auto_trim_pauses_splits_segments():
     assert segs[0].end < segs[1].start
 
 
+def test_caption_cues_map_source_time_across_multi_segment_output():
+    clip = _sample_clip(
+        start_time=10.0,
+        end_time=21.0,
+        segments=[TimeSegment(start=10.0, end=12.0), TimeSegment(start=20.0, end=21.0)],
+    )
+    cues = [
+        WordToken(id=0, start=10.5, end=11.0, text="First"),
+        WordToken(id=1, start=20.25, end=20.75, text="Second"),
+    ]
+
+    remapped = collect_remapped_words(clip, cues, clip.segments)
+
+    assert [(item["start"], item["end"]) for item in remapped] == [
+        (0.5, 1.0),
+        (2.25, 2.75),
+    ]
+
+
 def test_generate_ass_with_word_overrides(tmp_path: Path):
     clip = _sample_clip(
         caption_overrides=CaptionOverride(
@@ -79,6 +99,33 @@ def test_generate_ass_with_word_overrides(tmp_path: Path):
     assert "WRONG" not in content
     assert "UHH" not in content
     assert "WORKS" in content
+
+
+def test_disabling_speech_captions_keeps_hook_overlay(tmp_path: Path):
+    clip = _sample_clip(hook_text="Keep this hook")
+    words = [WordToken(id=0, start=10.1, end=10.6, text="Spoken words")]
+    out = tmp_path / "captions_off.ass"
+
+    generate_ass_subtitles(clip, words, out, include_speech_captions=False)
+
+    content = out.read_text(encoding="utf-8")
+    assert "Keep this hook" in content
+    assert "SPOKEN" not in content
+
+
+def test_ass_output_resolution_and_style_scale_with_custom_canvas(tmp_path: Path):
+    out = tmp_path / "custom_resolution.ass"
+    generate_ass_subtitles(
+        _sample_clip(),
+        [],
+        out,
+        output_width=1920,
+        output_height=1080,
+    )
+    content = out.read_text(encoding="utf-8")
+    assert "PlayResX: 1920" in content
+    assert "PlayResY: 1080" in content
+    assert "Style: Caption,Arial Black,47," in content
 
 
 def test_ass_caption_events_never_overlap_and_avoid_width_pop(tmp_path: Path):
