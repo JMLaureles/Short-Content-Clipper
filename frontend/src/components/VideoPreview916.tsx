@@ -34,8 +34,8 @@ interface Props {
   onUpdatePlacement?: (
     placementId: string,
     patch: Partial<Pick<AssetPlacementModel, "canvas_x" | "canvas_y" | "canvas_width" | "canvas_height">>
-  ) => void;
-  onUpdateClip?: (patch: Partial<ClipModel>) => void;
+  ) => void | Promise<void>;
+  onUpdateClip?: (patch: Partial<ClipModel>) => void | Promise<void>;
   selectedIds?: Set<string>;
   onSelectionChange?: (ids: Set<string>) => void;
 }
@@ -139,6 +139,28 @@ export function VideoPreview916({
   >({});
   const [hookTransformOverride, setHookTransformOverride] = useState<Partial<Pick<ClipModel,
     "hook_canvas_x" | "hook_canvas_y" | "hook_canvas_width" | "hook_canvas_height">> | null>(null);
+  const draggingTransformRef = useRef(false);
+  const pendingPlacementTransformRef = useRef(new Set<string>());
+  const pendingHookTransformRef = useRef(false);
+
+  useEffect(() => {
+    const activeIds = new Set(assetPlacements.map((placement) => placement.id));
+    setPlacementTransformOverrides((current) => {
+      const next = { ...current };
+      Object.keys(next).forEach((id) => {
+        if (!activeIds.has(id) || !pendingPlacementTransformRef.current.has(id)) delete next[id];
+      });
+      return next;
+    });
+  }, [assetPlacements]);
+
+  useEffect(() => {
+    if (!clip) {
+      setHookTransformOverride(null);
+      return;
+    }
+    if (!pendingHookTransformRef.current) setHookTransformOverride(null);
+  }, [clip?.id, clip?.hook_canvas_x, clip?.hook_canvas_y, clip?.hook_canvas_width, clip?.hook_canvas_height]);
 
   useEffect(() => {
     const previewArea = previewAreaRef.current;
@@ -369,6 +391,7 @@ export function VideoPreview916({
     if (!onUpdatePlacement) return;
     event.preventDefault();
     event.stopPropagation();
+    draggingTransformRef.current = true;
     const id = `placement:${placement.id}`;
     onSelectionChange?.(
       event.shiftKey ? new Set([...(selectedIds ?? []), id]) : new Set([id])
@@ -412,7 +435,21 @@ export function VideoPreview916({
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointercancel", end);
-      if (Object.keys(finalPatch).length > 0) onUpdatePlacement(placement.id, finalPatch);
+      draggingTransformRef.current = false;
+      if (Object.keys(finalPatch).length > 0) {
+        pendingPlacementTransformRef.current.add(placement.id);
+        Promise.resolve(onUpdatePlacement(placement.id, finalPatch)).then(() => {
+          pendingPlacementTransformRef.current.delete(placement.id);
+          setPlacementTransformOverrides((current) => {
+            if (!current[placement.id]) return current;
+            const next = { ...current };
+            delete next[placement.id];
+            return next;
+          });
+        }).catch(() => {
+          pendingPlacementTransformRef.current.delete(placement.id);
+        });
+      }
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", end);
@@ -423,6 +460,7 @@ export function VideoPreview916({
     if (!clip || !onUpdateClip) return;
     event.preventDefault();
     event.stopPropagation();
+    draggingTransformRef.current = true;
     onSelectionChange?.(new Set([`hook:${clip.id}`]));
     const canvas = outputCanvasRef.current?.getBoundingClientRect();
     if (!canvas) return;
@@ -458,7 +496,16 @@ export function VideoPreview916({
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointercancel", end);
-      if (Object.keys(finalPatch).length > 0) onUpdateClip(finalPatch);
+      draggingTransformRef.current = false;
+      if (Object.keys(finalPatch).length > 0) {
+        pendingHookTransformRef.current = true;
+        Promise.resolve(onUpdateClip(finalPatch)).then(() => {
+          pendingHookTransformRef.current = false;
+          setHookTransformOverride(null);
+        }).catch(() => {
+          pendingHookTransformRef.current = false;
+        });
+      }
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", end);

@@ -87,8 +87,8 @@ class ClipModel(BaseModel):
     hook_duration: float = Field(default=3.0, ge=0.5, le=10.0)
     hook_track_id: int = Field(default=0, ge=0)
     hook_visible: bool = True
-    hook_start_time: float = Field(default=0.0, ge=0)
-    hook_end_time: float = Field(default=3.0, gt=0)
+    hook_start_time: float | None = Field(default=None, ge=0)
+    hook_end_time: float | None = Field(default=None, gt=0)
     hook_canvas_x: float = Field(default=0.1, ge=0, le=1)
     hook_canvas_y: float = Field(default=0.12, ge=0, le=1)
     hook_canvas_width: float = Field(default=0.8, gt=0, le=1)

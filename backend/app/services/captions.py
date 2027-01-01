@@ -366,8 +366,8 @@ def generate_ass_subtitles(
             escape_ass_text(line)
             for line in textwrap.wrap(clip.hook_text.strip(), width=wrap_width)
         )
-        hook_start = clip.hook_start_time if clip.hook_start_time > 0 else clip.start_time
-        hook_end = clip.hook_end_time if clip.hook_end_time > hook_start else min(
+        hook_start = clip.hook_start_time if clip.hook_start_time is not None else clip.start_time
+        hook_end = clip.hook_end_time if clip.hook_end_time is not None else min(
             clip.end_time,
             hook_start + clip.hook_duration,
         )

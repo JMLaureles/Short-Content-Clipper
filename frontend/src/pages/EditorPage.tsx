@@ -134,6 +134,8 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
   const patchBeforeRef = useRef<Record<string, EditorSnapshot>>({});
   const clipDragBeforeRef = useRef<Record<string, EditorSnapshot>>({});
   const captionEditBeforeRef = useRef<EditorSnapshot | null>(null);
+  const placementSaveSequenceRef = useRef<Record<string, number>>({});
+  const hookSaveSequenceRef = useRef(0);
   const historyRef = useRef<{ past: EditorHistoryEntry[]; future: EditorHistoryEntry[] }>({
     past: [],
     future: [],
@@ -708,8 +710,13 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
     placementId: string,
     patch: Partial<Pick<AssetPlacementModel, "start_time" | "end_time" | "asset_start_time" | "volume" | "canvas_x" | "canvas_y" | "canvas_width" | "canvas_height" | "opacity" | "enabled" | "track_id">>
   ) => {
+    const sequence = (placementSaveSequenceRef.current[placementId] ?? 0) + 1;
+    placementSaveSequenceRef.current[placementId] = sequence;
     try {
       const updated = await api.updateAssetPlacement(projectId, placementId, patch);
+      if (sequence !== placementSaveSequenceRef.current[placementId]) {
+        throw new Error("A newer placement transform save superseded this save.");
+      }
       setData((prev) =>
         prev
           ? {
@@ -722,7 +729,9 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
       );
       setAssetMessage(null);
     } catch (e) {
+      if (e instanceof Error && e.message.includes("superseded")) throw e;
       setAssetMessage(e instanceof Error ? e.message : "Could not update the placement.");
+      throw e;
     }
   };
 
@@ -742,6 +751,35 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
     }
   };
 
+  const handleCanvasHookUpdate = async (patch: Partial<ClipModel>) => {
+    if (!activeClip) return;
+    const sequence = ++hookSaveSequenceRef.current;
+    try {
+      setSavingLabel("Saving hook transform...");
+      const updated = await api.updateClip(activeClip.id, patch);
+      if (sequence !== hookSaveSequenceRef.current) {
+        throw new Error("A newer hook transform save superseded this save.");
+      }
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              clips: prev.clips.map((clip) => (clip.id === activeClip.id ? updated : clip)),
+            }
+          : prev
+      );
+      setSavingLabel("Hook transform saved");
+      setTimeout(
+        () => setSavingLabel((value) => value === "Hook transform saved" ? null : value),
+        1500
+      );
+    } catch (e) {
+      if (e instanceof Error && e.message.includes("superseded")) throw e;
+      setSavingLabel(e instanceof Error ? e.message : "Could not save hook transform.");
+      throw e;
+    }
+  };
+
   useEffect(() => {
     const handleDeleteSelection = (event: KeyboardEvent) => {
       const target = event.target;
@@ -753,18 +791,33 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
       if (event.key !== "Delete" && event.key !== "Backspace") return;
       if (selectedIds.size === 0) return;
       event.preventDefault();
+      const clipIds = new Set<string>();
+      const captionIds = new Set<number>();
+      const placementIds = new Set<string>();
+      const hookClipIds = new Set<string>();
       selectedIds.forEach((id) => {
-        if (id.startsWith("clip:")) {
-          const clip = dataRef.current?.clips.find((item) => item.id === id.slice(5));
-          if (clip) void handleDeleteClip(clip);
-        } else if (id.startsWith("placement:")) {
-          void handlePlacementDelete(id.slice(10));
-        } else if (id.startsWith("caption:")) {
-          const cueId = Number(id.slice(8));
-          const cues = dataRef.current?.caption_cues ?? [];
-          void handleCaptionCuesChange(cues.filter((cue) => cue.id !== cueId));
-        } else if (id.startsWith("hook:")) {
-          const clipId = id.slice(5);
+        if (id.startsWith("clip:")) clipIds.add(id.slice(5));
+        else if (id.startsWith("placement:")) placementIds.add(id.slice(10));
+        else if (id.startsWith("caption:")) captionIds.add(Number(id.slice(8)));
+        else if (id.startsWith("hook:")) hookClipIds.add(id.slice(5));
+      });
+
+      if (captionIds.size > 0) {
+        const cues = dataRef.current?.caption_cues ?? [];
+        handleCaptionCuesChange(cues.filter((cue) => cue.id === null || !captionIds.has(cue.id)));
+      }
+
+      placementIds.forEach((placementId) => {
+        void handlePlacementDelete(placementId);
+      });
+
+      clipIds.forEach((clipId) => {
+        const clip = dataRef.current?.clips.find((item) => item.id === clipId);
+        if (clip) void handleDeleteClip(clip);
+      });
+
+      hookClipIds.forEach((clipId) => {
+        if (!clipIds.has(clipId)) {
           void commitClipPatch(clipId, { hook_text: "", hook_enabled: false }, 120);
         }
       });
@@ -964,12 +1017,8 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
               onLoadedMetadata={(d) => {
                 if (d > 0) setVideoDuration(d);
               }}
-              onUpdatePlacement={(placementId, patch) =>
-                void handlePlacementUpdate(placementId, patch)
-              }
-              onUpdateClip={(patch) => {
-                if (activeClip) void commitClipPatch(activeClip.id, patch, 120);
-              }}
+              onUpdatePlacement={handlePlacementUpdate}
+              onUpdateClip={handleCanvasHookUpdate}
               selectedIds={selectedIds}
               onSelectionChange={setSelectedIds}
             />
@@ -1044,9 +1093,9 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
               }
               onDeleteAsset={(asset) => void handleAssetDelete(asset)}
               onPlace={(asset) => void handlePlaceAsset(asset)}
-              onUpdatePlacement={(placementId, patch) =>
-                void handlePlacementUpdate(placementId, patch)
-              }
+              onUpdatePlacement={(placementId, patch) => {
+                void handlePlacementUpdate(placementId, patch).catch(() => {});
+              }}
               onDeletePlacement={(placementId) => void handlePlacementDelete(placementId)}
             />
           ) : rightTab === "proposals" ? (

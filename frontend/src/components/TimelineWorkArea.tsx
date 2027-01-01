@@ -808,6 +808,10 @@ export function TimelineWorkArea({
                       onPointerDown={(event) => {
                         event.preventDefault();
                         event.stopPropagation();
+                        const selectionId = `hook:${clip.id}`;
+                        if (!selectedIds.has(selectionId)) {
+                          toggleSelection(selectionId, event.shiftKey);
+                        }
                         const origX = event.clientX;
                         const origStart = start;
                         const origEnd = end;
@@ -827,7 +831,9 @@ export function TimelineWorkArea({
                       }}
                       title={`${clip.hook_text} · ${formatTime(start)}–${formatTime(end)}`}
                       style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                      className="absolute top-1 bottom-1 cursor-grab truncate rounded border border-amber-500/60 bg-amber-500/25 px-1 text-left text-[9px] text-amber-100"
+                      className={`absolute top-1 bottom-1 cursor-grab truncate rounded border border-amber-500/60 bg-amber-500/25 px-1 text-left text-[9px] text-amber-100 ${
+                        selectedIds.has(`hook:${clip.id}`) ? "ring-2 ring-amber-300" : ""
+                      }`}
                     >
                       Hook: {clip.hook_text}
                     </div>

@@ -113,6 +113,27 @@ def test_disabling_speech_captions_keeps_hook_overlay(tmp_path: Path):
     assert "SPOKEN" not in content
 
 
+def test_hook_start_zero_is_not_treated_as_unset_for_later_clip(tmp_path: Path):
+    clip = _sample_clip(
+        start_time=10.0,
+        end_time=20.0,
+        hook_text="At source zero",
+        hook_start_time=0.0,
+        hook_end_time=3.0,
+    )
+    out = tmp_path / "zero_start_hook.ass"
+    generate_ass_subtitles(
+        clip,
+        [],
+        out,
+        effective_segments=[TimeSegment(start=10.0, end=20.0)],
+        output_width=540,
+        output_height=960,
+    )
+    content = out.read_text(encoding="utf-8")
+    assert ",Hook," not in content
+
+
 def test_transformed_hook_is_exported_at_canvas_position_and_rotation(tmp_path: Path):
     clip = _sample_clip(
         hook_text="Move me",

@@ -1039,8 +1039,12 @@ def _replace_project_clips(
                 float(c.get("hook_duration", 3.0)),
                 int(c.get("hook_track_id", 0)),
                 1 if c.get("hook_visible", True) else 0,
-                float(c.get("hook_start_time", c["start_time"])),
-                float(c.get("hook_end_time", min(c["end_time"], c["start_time"] + c.get("hook_duration", 3.0)))),
+                float(c["start_time"] if c.get("hook_start_time") is None else c["hook_start_time"]),
+                float(
+                    min(c["end_time"], c["start_time"] + c.get("hook_duration", 3.0))
+                    if c.get("hook_end_time") is None
+                    else c["hook_end_time"]
+                ),
                 float(c.get("hook_canvas_x", 0.1)),
                 float(c.get("hook_canvas_y", 0.12)),
                 float(c.get("hook_canvas_width", 0.8)),
@@ -1365,8 +1369,10 @@ def create_clip(project_id: str, data: dict[str, Any]) -> ClipModel:
                     id, project_id, layer_index, title, hook_text, reason, score,
                     segments_json, start_time, end_time, enabled, crop_mode, crop_x,
                     caption_template_id, caption_overrides_json, hook_enabled,
-                    hook_duration, auto_trim_pauses, pause_threshold, export_path, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    hook_duration, hook_track_id, hook_visible, hook_start_time, hook_end_time,
+                    hook_canvas_x, hook_canvas_y, hook_canvas_width, hook_canvas_height,
+                    hook_rotation, auto_trim_pauses, pause_threshold, export_path, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     data["id"],
@@ -1386,6 +1392,15 @@ def create_clip(project_id: str, data: dict[str, Any]) -> ClipModel:
                     json.dumps({}),
                     1,
                     3.0,
+                    0,
+                    1,
+                    float(data["start_time"]),
+                    float(min(data["end_time"], data["start_time"] + 3.0)),
+                    0.1,
+                    0.12,
+                    0.8,
+                    0.12,
+                    0.0,
                     0,
                     0.75,
                     None,
