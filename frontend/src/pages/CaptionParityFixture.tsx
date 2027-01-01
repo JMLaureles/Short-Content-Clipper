@@ -47,6 +47,7 @@ const clip: ClipModel = {
   export_url: null,
   updated_at: "",
 };
+const clipIds = [clip.id];
 
 export function CaptionParityFixture() {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -68,6 +69,7 @@ export function CaptionParityFixture() {
               videoRef={videoRef}
               videoUrl={sourceVideo}
               clip={clip}
+              clipIds={clipIds}
               words={words}
               outputWidth={outputWidth}
               outputHeight={outputHeight}

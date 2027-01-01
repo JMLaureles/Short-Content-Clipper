@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
   Hand,
   Maximize2,
@@ -11,6 +11,11 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { getCaptionTemplate } from "../constants/captionTemplates";
+import {
+  getHookTransformOverride,
+  hookTransformOverridesReducer,
+  initialHookTransformOverridesState,
+} from "../utils/hookTransformOverrides";
 import { retainActivePlacementOverrides } from "../utils/placementOverrides";
 import { selectionForPointerDown } from "../utils/selection";
 import { formatTime } from "../constants/defaults";
@@ -25,6 +30,7 @@ interface Props {
   outputHeight: number;
   captionsEnabled: boolean;
   assetPlacements: AssetPlacementModel[];
+  clipIds: string[];
   currentTime: number;
   isPlaying: boolean;
   muted: boolean;
@@ -111,6 +117,7 @@ export function VideoPreview916({
   outputHeight,
   captionsEnabled,
   assetPlacements,
+  clipIds,
   currentTime,
   isPlaying,
   muted,
@@ -139,14 +146,15 @@ export function VideoPreview916({
   const [placementTransformOverrides, setPlacementTransformOverrides] = useState<
     Record<string, Partial<Pick<AssetPlacementModel, "canvas_x" | "canvas_y" | "canvas_width" | "canvas_height">>>
   >({});
-  const [hookTransformOverride, setHookTransformOverride] = useState<Partial<Pick<ClipModel,
-    "hook_canvas_x" | "hook_canvas_y" | "hook_canvas_width" | "hook_canvas_height">> | null>(null);
+  const [hookTransformState, dispatchHookTransform] = useReducer(
+    hookTransformOverridesReducer,
+    initialHookTransformOverridesState
+  );
+  const hookTransformOverride = getHookTransformOverride(hookTransformState, clip?.id ?? null);
   const draggingTransformRef = useRef(false);
   const placementTransformVersionRef = useRef<Record<string, number>>({});
   const placementTransformSaveStateRef = useRef<Record<string, "pending" | "failed">>({});
-  const hookTransformVersionRef = useRef<Record<string, number>>({});
-  const hookTransformSaveStateRef = useRef<Record<string, "pending" | "failed">>({});
-  const hookTransformClipIdRef = useRef<string | null>(null);
+  const hookTransformSequenceRef = useRef(0);
 
   useEffect(() => {
     const activeIds = assetPlacements.map((placement) => placement.id);
@@ -163,19 +171,20 @@ export function VideoPreview916({
   }, [assetPlacements]);
 
   useEffect(() => {
-    if (!clip) {
-      hookTransformClipIdRef.current = null;
-      setHookTransformOverride(null);
-      return;
-    }
-    if (hookTransformClipIdRef.current !== clip.id) {
-      hookTransformClipIdRef.current = clip.id;
-      setHookTransformOverride(null);
-      return;
-    }
-    const status = hookTransformSaveStateRef.current[clip.id];
-    if (status !== "pending") setHookTransformOverride(null);
-  }, [clip?.id, clip?.hook_canvas_x, clip?.hook_canvas_y, clip?.hook_canvas_width, clip?.hook_canvas_height]);
+    dispatchHookTransform({ type: "retain-clips", clipIds });
+  }, [clipIds]);
+
+  useEffect(() => {
+    if (!clip || hookTransformState.saveStates[clip.id]) return;
+    dispatchHookTransform({ type: "clear", clipId: clip.id });
+  }, [
+    clip?.id,
+    clip?.hook_canvas_x,
+    clip?.hook_canvas_y,
+    clip?.hook_canvas_width,
+    clip?.hook_canvas_height,
+    hookTransformState.saveStates,
+  ]);
 
   useEffect(() => {
     const previewArea = previewAreaRef.current;
@@ -517,7 +526,7 @@ export function VideoPreview916({
           hook_canvas_y: Number(nextY.toFixed(4)),
         };
       }
-      setHookTransformOverride((current) => ({ ...current, ...finalPatch }));
+      dispatchHookTransform({ type: "update", clipId: clip.id, patch: finalPatch });
     };
     const end = () => {
       window.removeEventListener("pointermove", move);
@@ -526,17 +535,12 @@ export function VideoPreview916({
       draggingTransformRef.current = false;
       if (Object.keys(finalPatch).length > 0) {
         const clipId = clip.id;
-        const version = (hookTransformVersionRef.current[clipId] ?? 0) + 1;
-        hookTransformVersionRef.current[clipId] = version;
-        hookTransformSaveStateRef.current[clipId] = "pending";
+        const version = ++hookTransformSequenceRef.current;
+        dispatchHookTransform({ type: "save-started", clipId, version, patch: finalPatch });
         Promise.resolve(onUpdateClip(finalPatch)).then(() => {
-          if (hookTransformVersionRef.current[clipId] !== version) return;
-          delete hookTransformSaveStateRef.current[clipId];
-          if (clip?.id === clipId) setHookTransformOverride(null);
+          dispatchHookTransform({ type: "save-succeeded", clipId, version });
         }).catch(() => {
-          if (hookTransformVersionRef.current[clipId] === version) {
-            hookTransformSaveStateRef.current[clipId] = "failed";
-          }
+          dispatchHookTransform({ type: "save-failed", clipId, version });
         });
       }
     };

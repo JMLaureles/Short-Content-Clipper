@@ -195,6 +195,10 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
     () => data?.clips.find((c) => c.id === activeClipId) ?? data?.clips[0] ?? null,
     [data, activeClipId]
   );
+  const clipIds = useMemo(
+    () => data?.clips.map((clip) => clip.id) ?? [],
+    [data?.clips]
+  );
 
   const words: WordToken[] = (data?.caption_cues ?? [])
     .filter((cue): cue is CaptionCue & { id: number } => cue.id !== null)
@@ -1018,6 +1022,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
               videoRef={videoRef}
               videoUrl={project.video_url}
               clip={activeClip}
+              clipIds={clipIds}
               words={words}
               outputWidth={project.output_width}
               outputHeight={project.output_height}
