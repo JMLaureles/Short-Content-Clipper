@@ -45,3 +45,11 @@ Updated: 2027-01-02
 - Added clip-patch no-op detection so clicking or pointer-up with unchanged bounds does not start undo history or save a clip.
 - Added a Playwright assertion that clicking the active seed clip leaves Undo and Redo disabled.
 - Validation: frontend unit tests 24 passed; frontend build passed; backend suite 49 passed; Playwright 2 passed; `git diff --check` passed.
+
+### D4 — Done
+
+- Right-click context menus now preserve a non-empty existing selection; empty selections select the target object.
+- Left-button pointer handlers are guarded across timeline and canvas objects.
+- Ctrl+D now duplicates through a temporary clipboard payload and restores the previous clipboard.
+- Placement paste/duplicate chooses the next free same-type track and restores the placement enabled state.
+- Validation: frontend unit tests 26 passed; frontend build passed; backend suite 49 passed; Playwright 3 passed; `git diff --check` passed.

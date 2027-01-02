@@ -31,3 +31,38 @@ export function insertionTime(
   const maxStart = Math.max(0, projectDuration - itemDuration);
   return Math.max(0, Math.min(maxStart, requestedTime));
 }
+
+export function contextMenuSelection(
+  existing: Iterable<string>,
+  target: string | null
+): Set<string> {
+  const ids = new Set(existing);
+  if (ids.size > 0) return ids;
+  return target ? new Set([target]) : new Set();
+}
+
+export function nextAvailablePlacementTrack(
+  preferredTrack: number,
+  assetType: "footage" | "image" | "audio",
+  placements: Array<{
+    asset_type: "footage" | "image" | "audio";
+    track_id?: number;
+    start_time: number;
+    end_time: number;
+  }>,
+  startTime: number,
+  endTime: number
+): number {
+  let track = Math.max(0, preferredTrack);
+  while (
+    placements.some((placement) =>
+      placement.asset_type === assetType &&
+      (placement.track_id ?? 0) === track &&
+      placement.start_time < endTime &&
+      placement.end_time > startTime
+    )
+  ) {
+    track += 1;
+  }
+  return track;
+}

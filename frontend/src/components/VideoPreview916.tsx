@@ -288,6 +288,7 @@ export function VideoPreview916({
   };
 
   const handlePointerDown = (e: React.PointerEvent) => {
+    if (e.button === 2) return;
     // Allow panning with Hand tool active OR middle mouse button OR Alt+drag
     const shouldPan = panMode || e.button === 1 || e.altKey;
     if (!shouldPan) {
@@ -423,6 +424,7 @@ export function VideoPreview916({
     placement: AssetPlacementModel,
     resize = false
   ) => {
+    if (event.button !== 0) return;
     if (!onUpdatePlacement) return;
     event.preventDefault();
     event.stopPropagation();
@@ -497,6 +499,7 @@ export function VideoPreview916({
   };
 
   const startHookDrag = (event: React.PointerEvent, resize = false) => {
+    if (event.button !== 0) return;
     if (!clip || !onUpdateClip) return;
     event.preventDefault();
     event.stopPropagation();

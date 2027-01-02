@@ -39,3 +39,10 @@ The application retains the existing Electron, React, FastAPI, SQLite, FFmpeg, a
 - Snapshot equality ignores server-only clip export timestamps and export paths.
 - Clip patch application skips saves when no user-controlled field differs.
 - Timeline pointer-up and numeric changes therefore do not create undo entries for unchanged values.
+
+## D4 selection and clipboard
+
+- Context-menu selection preserves an existing multi-selection and initializes selection only when no selection exists.
+- Timeline and canvas object pointer handlers reject right/middle pointer buttons.
+- Duplicate uses a temporary payload so Ctrl+D does not replace the normal copy/paste clipboard.
+- Pasted placements choose a free same-type track and restore their enabled state.

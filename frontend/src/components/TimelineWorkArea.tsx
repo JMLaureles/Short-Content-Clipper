@@ -778,6 +778,7 @@ export function TimelineWorkArea({
                     data-selection-id={`clip:${clip.id}`}
                     onContextMenu={(event) => onContextMenu(event, `clip:${clip.id}`)}
                     onPointerDown={(e) => {
+                      if (e.button !== 0) return;
                       toggleSelection(`clip:${clip.id}`, e.shiftKey);
                       if (!isActive) {
                         onSelectClip(clip.id);
@@ -836,6 +837,7 @@ export function TimelineWorkArea({
                       cue.id !== null && onContextMenu(event, `caption:${cue.id}`)
                     }
                     onPointerDown={(event) => {
+                      if (event.button !== 0) return;
                       if (cue.id !== null) toggleSelection(`caption:${cue.id}`, event.shiftKey);
                       startCaptionCueDrag(event, cue, "move");
                     }}
@@ -885,6 +887,7 @@ export function TimelineWorkArea({
                       data-selection-id={`hook:${clip.id}`}
                       onContextMenu={(event) => onContextMenu(event, `hook:${clip.id}`)}
                       onPointerDown={(event) => {
+                        if (event.button !== 0) return;
                         event.preventDefault();
                         event.stopPropagation();
                         const selectionId = `hook:${clip.id}`;
@@ -959,7 +962,10 @@ export function TimelineWorkArea({
                         }
                         type="button"
                         onPointerDown={(event) =>
-                          toggleSelection(`placement:${placement.id}`, event.shiftKey)
+                          {
+                            if (event.button !== 0) return;
+                            toggleSelection(`placement:${placement.id}`, event.shiftKey);
+                          }
                         }
                         onClick={() => onSeek(placement.start_time)}
                         title={`${placement.filename} · ${formatTime(placement.start_time)}–${formatTime(placement.end_time)}`}

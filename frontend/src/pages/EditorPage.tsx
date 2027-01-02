@@ -29,7 +29,12 @@ import { getOutputDimensionError, OutputDimensionsControl } from "../components/
 import { StyleTab } from "../components/StyleTab";
 import { TimelineWorkArea } from "../components/TimelineWorkArea";
 import { VideoPreview916 } from "../components/VideoPreview916";
-import { insertionTime, partitionEditorSelection } from "../utils/editorCommands";
+import {
+  contextMenuSelection,
+  insertionTime,
+  nextAvailablePlacementTrack,
+  partitionEditorSelection,
+} from "../utils/editorCommands";
 import { pasteCaptionGroup } from "../utils/captionPaste";
 import { addAssetPlacement, removeAssetPlacement } from "../utils/editorData";
 import {
@@ -549,13 +554,28 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
           if (!assetIds.has(placement.asset_id)) {
             throw new Error(`${placement.filename} is no longer available in this project.`);
           }
+          const asset = current.assets.find((item) => item.id === placement.asset_id);
+          if (!asset) throw new Error(`${placement.filename} is no longer available in this project.`);
           const itemDuration = placement.end_time - placement.start_time;
           const requestedStart = duplicate ? placement.start_time + 0.5 : currentTime;
           const start = insertionTime(current.project.duration, itemDuration, requestedStart);
+          const endTime = start + itemDuration;
+          const trackId = nextAvailablePlacementTrack(
+            placement.track_id ?? 0,
+            asset.asset_type,
+            current.asset_placements.map((item) => ({
+              asset_type: item.asset_type,
+              track_id: item.track_id,
+              start_time: item.start_time,
+              end_time: item.end_time,
+            })),
+            start,
+            endTime
+          );
           const created = await api.createAssetPlacement(projectId, {
             asset_id: placement.asset_id,
             start_time: start,
-            end_time: start + itemDuration,
+            end_time: endTime,
             asset_start_time: placement.asset_start_time,
             volume: placement.volume,
             canvas_x: placement.canvas_x,
@@ -563,8 +583,11 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
             canvas_width: placement.canvas_width,
             canvas_height: placement.canvas_height,
             opacity: placement.opacity,
-            track_id: 0,
+            track_id: trackId,
           });
+          if (!placement.enabled) {
+            await api.updateAssetPlacement(projectId, created.id, { enabled: false });
+          }
           nextSelection.push(`placement:${created.id}`);
         }
 
@@ -619,8 +642,12 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
   );
 
   const duplicateSelection = useCallback(() => {
+    const previousClipboard = clipboardRef.current;
     copySelection(selectedIds, true);
-    void pasteSelection(true);
+    void pasteSelection(true).finally(() => {
+      clipboardRef.current = previousClipboard;
+      setClipboardVersion((version) => version + 1);
+    });
   }, [copySelection, pasteSelection, selectedIds]);
 
   const cutSelection = useCallback(() => {
@@ -631,11 +658,8 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
   const openContextMenu = useCallback(
     (event: React.MouseEvent, selectionId?: string | null) => {
       event.preventDefault();
-      let ids = new Set(selectedIds);
-      if (selectionId && !ids.has(selectionId)) {
-        ids = new Set([selectionId]);
-        setSelectedIds(ids);
-      }
+      const ids = contextMenuSelection(selectedIds, selectionId ?? null);
+      if (selectedIds.size === 0 && selectionId) setSelectedIds(ids);
       setContextMenu({ x: event.clientX, y: event.clientY, selectionIds: [...ids] });
     },
     [selectedIds]
