@@ -9,7 +9,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 BACKEND_DIR = ROOT_DIR / "backend"
-STORAGE_DIR = ROOT_DIR / "storage"
+STORAGE_DIR = Path(os.environ.get("CONTENT_CLIPPER_STORAGE_DIR", str(ROOT_DIR / "storage")))
 
 
 class Settings(BaseSettings):
