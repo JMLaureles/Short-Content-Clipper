@@ -2027,7 +2027,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
                 <button role="menuitem" onClick={() => runContextCommand("delete")} className="w-full rounded px-2 py-1.5 text-left text-xs text-rose-300 hover:bg-zinc-800">Delete</button>
               </>
             )}
-            {!contextHasSelection && canPaste && (
+            {!contextHasSelection && canPaste && hasContextAction("empty", "paste") && (
               <button role="menuitem" onClick={() => runContextCommand("paste")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Paste at playhead</button>
             )}
             <button role="menuitem" onClick={() => runContextCommand("select-all")} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-zinc-300 hover:bg-zinc-800">
