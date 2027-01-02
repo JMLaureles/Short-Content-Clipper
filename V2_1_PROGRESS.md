@@ -4,10 +4,10 @@ Updated: 2027-01-02
 
 ## Phase 0 — Safety and test harness
 
-### 0.1 — IN PROGRESS
+### 0.1 — Done
 
 - Added `storage/assets/*` to `.gitignore`.
-- Started removal of tracked project asset media from the Git index; asset files remain outside the source commit.
+- Verified tracked `storage/` files are placeholders only; project asset media is not tracked and remains on disk.
 - Real SQLite backup location: `C:\Users\Asus\Desktop\Coding Projects\v2-full-implementation-backups\2027-01-02\content_clipper.db`
 - Backup integrity check: `ok`; SQLite `user_version`: `6`.
 
@@ -24,7 +24,7 @@ Updated: 2027-01-02
 
 - D1 through D11: Not Started.
 
-### D1 — IN PROGRESS
+### D1 — Done
 - **Status:** Done
 - Added `POST /api/projects/{id}/timeline/restore`.
 - Added one-SQLite-transaction restore that validates clips, caption cues, and placements before mutation, preserves IDs/tracks/enabled state, skips placements whose assets are missing, and reports them.
@@ -54,10 +54,10 @@ Updated: 2027-01-02
 - Placement paste/duplicate chooses the next free same-type track and restores the placement enabled state.
 - Validation: frontend unit tests 26 passed; frontend build passed; backend suite 49 passed; Playwright 3 passed; `git diff --check` passed.
 
-### D5 — Done
+### D5 — Implemented, needs completion
 
 - Added `useEditorShortcuts` and moved global editor key handling behind it.
-- Toolbar, context menus, and keyboard paths continue to use the existing shared command callbacks.
+- History, clipboard, and command dispatch still retain some ownership in `EditorPage`; extraction is incomplete for the plan's full hook boundary.
 
 ### D6 — Done
 
