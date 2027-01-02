@@ -54,10 +54,10 @@ Updated: 2027-01-02
 - Placement paste/duplicate chooses the next free same-type track and restores the placement enabled state.
 - Validation: frontend unit tests 26 passed; frontend build passed; backend suite 49 passed; Playwright 3 passed; `git diff --check` passed.
 
-### D5 — Implemented, needs completion
+### D5 — Done
 
 - Added `useEditorShortcuts` and moved global editor key handling behind it.
-- History, clipboard, and command dispatch still retain some ownership in `EditorPage`; extraction is incomplete for the plan's full hook boundary.
+- Added `useEditorHistory` for history state/sequence/reset, `useEditorClipboard` for clipboard payload ownership, and `useEditorCommands` for toolbar/menu/key command dispatch.
 
 ### D6 — Done
 

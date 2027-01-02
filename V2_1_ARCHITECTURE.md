@@ -50,6 +50,7 @@ The application retains the existing Electron, React, FastAPI, SQLite, FFmpeg, a
 ## D5/D6 command and shortcut extraction
 
 - `useEditorShortcuts` owns global editor key handling and shares the existing copy/cut/paste/duplicate/delete/undo/redo/select-all callbacks.
+- `useEditorHistory` owns history state/sequencing/reset, `useEditorClipboard` owns the clipboard payload, and `useEditorCommands` provides the shared command dispatcher.
 - Space toggles playback outside text fields and buttons and is suppressed in modal/key-repeat contexts.
 - Text selection preserves browser-native Ctrl/Cmd+C behavior.
 - Split and Cut have distinct toolbar icons.

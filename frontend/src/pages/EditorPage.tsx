@@ -38,14 +38,12 @@ import {
 import { pasteCaptionGroup } from "../utils/captionPaste";
 import { addAssetPlacement, removeAssetPlacement } from "../utils/editorData";
 import { useEditorShortcuts } from "../hooks/useEditorShortcuts";
+import { useEditorHistory } from "../hooks/useEditorHistory";
+import { useEditorClipboard } from "../hooks/useEditorClipboard";
+import { useEditorCommands } from "../hooks/useEditorCommands";
 import {
-  beginEditorHistoryEdit,
-  cancelEditorHistoryEdit,
   commitEditorHistoryMove,
-  completeEditorHistoryEdit,
-  createEditorHistory,
   hasPendingEditorHistoryEdits,
-  resetEditorHistory,
   clipPatchChangesClip,
 } from "../utils/editorHistory";
 import type {
@@ -59,20 +57,13 @@ import type {
   ProjectDetailResponse,
   WordToken,
 } from "../types";
-import type { EditorHistory, EditorSnapshot } from "../utils/editorHistory";
+import type { EditorSnapshot } from "../utils/editorHistory";
 
 interface Props {
   projectId: string;
   onBack: () => void;
   onOpenSettings: () => void;
   onStartReanalyze: (projectTitle: string, jobId: string) => void;
-}
-
-interface EditorClipboard {
-  clips: ClipModel[];
-  captions: CaptionCue[];
-  placements: AssetPlacementModel[];
-  hooks: ClipModel[];
 }
 
 interface EditorContextMenu {
@@ -156,9 +147,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
   const [assetBusy, setAssetBusy] = useState(false);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [commandBusy, setCommandBusy] = useState(false);
-  const [, setHistoryVersion] = useState(0);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [clipboardVersion, setClipboardVersion] = useState(0);
   const [contextMenu, setContextMenu] = useState<EditorContextMenu | null>(null);
 
   const [exportModalOpen, setExportModalOpen] = useState(false);
@@ -180,36 +169,25 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
   const placementSaveQueuesRef = useRef<Map<string, Promise<unknown>>>(new Map());
   const clipSaveSequenceRef = useRef<Record<string, number>>({});
   const clipSaveQueuesRef = useRef<Map<string, Promise<unknown>>>(new Map());
-  const historyRef = useRef<EditorHistory>(createEditorHistory());
-  const clipboardRef = useRef<EditorClipboard | null>(null);
   const commandBusyRef = useRef(false);
+  const {
+    historyRef,
+    initialize: initializeHistory,
+    beginEdit,
+    recordEdit,
+    cancelEdit,
+    reset: resetHistory,
+  } = useEditorHistory();
+  const {
+    clipboardRef,
+    clipboardVersion,
+    setClipboard,
+    preserveClipboard,
+  } = useEditorClipboard();
 
   useEffect(() => {
     dataRef.current = data;
   }, [data]);
-
-  const beginEdit = useCallback(() => {
-    const sequence = beginEditorHistoryEdit(historyRef.current);
-    setHistoryVersion((version) => version + 1);
-    return sequence;
-  }, []);
-  const recordEdit = useCallback((
-    sequence: number,
-    before: EditorSnapshot,
-    after: EditorSnapshot
-  ) => {
-    completeEditorHistoryEdit(
-      historyRef.current,
-      sequence,
-      before,
-      after
-    );
-    setHistoryVersion((version) => version + 1);
-  }, []);
-  const cancelEdit = useCallback((sequence: number) => {
-    cancelEditorHistoryEdit(historyRef.current, sequence);
-    setHistoryVersion((version) => version + 1);
-  }, []);
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
@@ -218,8 +196,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
       const detail = await api.getProject(projectId);
       dataRef.current = detail;
       setData(detail);
-      historyRef.current = createEditorHistory(snapshotEditor(detail));
-      setHistoryVersion((version) => version + 1);
+      initializeHistory(snapshotEditor(detail));
       if (detail.ai_proposals.some((proposal) => proposal.status === "pending")) {
         setRightTab("proposals");
       }
@@ -331,7 +308,6 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
           direction === "undo" ? entry.before : entry.after
         );
         commitEditorHistoryMove(history, direction, entry, snapshotEditor(restored));
-        setHistoryVersion((version) => version + 1);
         setSavingLabel(direction === "undo" ? "Edit undone" : "Edit redone");
       } catch (e) {
         const message = e instanceof Error ? e.message : `Could not ${direction} edit.`;
@@ -420,7 +396,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
       const clips = duplicateHookAsClip
         ? [...selectedClips, ...selectedHooks]
         : selectedClips;
-      clipboardRef.current = {
+      setClipboard({
         clips: clips.map((clip) => ({
           ...clip,
           segments: clip.segments.map((segment) => ({ ...segment })),
@@ -437,10 +413,9 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
           .filter((placement) => parts.placements.includes(placement.id))
           .map((placement) => ({ ...placement })),
         hooks: duplicateHookAsClip ? [] : selectedHooks,
-      };
-      setClipboardVersion((version) => version + 1);
+      });
     },
-    [selectedIds]
+    [selectedIds, setClipboard]
   );
 
   const selectableIds = useCallback(() => {
@@ -650,18 +625,26 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
   );
 
   const duplicateSelection = useCallback(() => {
-    const previousClipboard = clipboardRef.current;
     copySelection(selectedIds, true);
-    void pasteSelection(true).finally(() => {
-      clipboardRef.current = previousClipboard;
-      setClipboardVersion((version) => version + 1);
-    });
-  }, [copySelection, pasteSelection, selectedIds]);
+    void preserveClipboard(() => pasteSelection(true));
+  }, [copySelection, pasteSelection, preserveClipboard, selectedIds]);
 
   const cutSelection = useCallback(() => {
     copySelection();
     void deleteSelection();
   }, [copySelection, deleteSelection]);
+
+  const { run: runEditorCommand } = useEditorCommands({
+    copy: () => copySelection(),
+    cut: cutSelection,
+    paste: () => void pasteSelection(),
+    duplicate: duplicateSelection,
+    delete: () => void deleteSelection(),
+    undo: undoEdit,
+    redo: redoEdit,
+    "select-all": () => setSelectedIds(new Set(selectableIds())),
+    "clear-selection": () => setSelectedIds(new Set()),
+  });
 
   const openContextMenu = useCallback(
     (event: React.MouseEvent, selectionId?: string | null) => {
@@ -1112,8 +1095,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
         if (latest) {
           dataRef.current = latest;
           setData(latest);
-          resetEditorHistory(historyRef.current, snapshotEditor(latest));
-          setHistoryVersion((version) => version + 1);
+          resetHistory(snapshotEditor(latest));
         }
       }
       setActiveClipId((current) =>
@@ -1174,8 +1156,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
       if (updated) {
         dataRef.current = updated;
         setData(updated);
-        resetEditorHistory(historyRef.current, snapshotEditor(updated));
-        setHistoryVersion((version) => version + 1);
+        resetHistory(snapshotEditor(updated));
       }
     } catch (e) {
       setAssetMessage(e instanceof Error ? e.message : "Could not delete the asset.");
@@ -1434,7 +1415,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
   const runContextCommand = (command: string) => {
     const ids = contextMenu?.selectionIds ?? [];
     setContextMenu(null);
-    if (command === "copy") copySelection(ids);
+    if (command === "copy") runEditorCommand("copy");
     else if (command === "cut") {
       copySelection(ids);
       void deleteSelection(ids);
