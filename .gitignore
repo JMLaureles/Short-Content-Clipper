@@ -21,6 +21,7 @@ storage/audio/*
 storage/transcripts/*
 storage/subtitles/*
 storage/exports/*
+storage/assets/*
 storage/*.db
 storage/*.db-journal
 storage/*.db-wal
