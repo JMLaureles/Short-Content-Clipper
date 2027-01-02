@@ -28,6 +28,26 @@ class GeminiDetector(HighlightDetector):
         self.api_key = api_key
         self.model = model
 
+    async def supports_images(self) -> bool:
+        try:
+            from google import genai
+
+            client = genai.Client(api_key=self.api_key)
+            metadata = await asyncio.to_thread(
+                client.models.get,
+                model=self.model,
+            )
+        except Exception as exc:
+            raise RuntimeError(
+                f"Could not verify Gemini image support for {self.model}: {exc}"
+            ) from exc
+        text = str(metadata).lower()
+        return (
+            "image" in text
+            or "vision" in text
+            or "multimodal" in text
+        )
+
     def _call_sync(self, system_prompt: str, user_message: str) -> HighlightResponse:
         from google import genai
         from google.genai import types

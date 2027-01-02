@@ -5,6 +5,13 @@ from app.services.highlight_detection.base import (
     parse_highlight_response,
     snap_and_validate_clips,
 )
+from app.services.highlight_detection.ollama_provider import ollama_model_supports_vision
+
+
+def test_ollama_vision_capability_requires_explicit_capability():
+    assert ollama_model_supports_vision({"capabilities": ["completion", "vision"]}) is True
+    assert ollama_model_supports_vision({"capabilities": ["completion"]}) is False
+    assert ollama_model_supports_vision({"details": {"families": ["qwen2"]}}) is False
 
 
 def test_extract_json_strips_think_and_fences():

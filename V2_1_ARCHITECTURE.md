@@ -61,3 +61,7 @@ The application retains the existing Electron, React, FastAPI, SQLite, FFmpeg, a
 - Asset placements persist `z_index`; preview and FFmpeg export apply ascending z-index order.
 - Playwright currently verifies timeline opening, no-op clip selection, duplicate, placement drag, and asset-browser metadata.
 - Reload persistence, complete menu/shortcut combinations, and forced-failure browser matrices remain manual-verification items.
+
+## Phase E visual understanding
+
+- Detector providers expose `supports_images()`; Ollama requires explicit `/api/show` vision capability and Gemini requires verifiable image/multimodal metadata.

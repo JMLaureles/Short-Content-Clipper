@@ -34,6 +34,9 @@ class HighlightResponse(BaseModel):
 class HighlightDetector(ABC):
     name: str
 
+    async def supports_images(self) -> bool:
+        return False
+
     @abstractmethod
     async def analyze(
         self,

@@ -41,12 +41,43 @@ OLLAMA_HIGHLIGHT_SCHEMA: dict = {
 }
 
 
+def ollama_model_supports_vision(show_payload: dict) -> bool:
+    capabilities = show_payload.get("capabilities")
+    if isinstance(capabilities, list):
+        if any(str(value).lower() == "vision" for value in capabilities):
+            return True
+    details = show_payload.get("details")
+    if isinstance(details, dict):
+        families = details.get("families") or []
+        if isinstance(families, list):
+            if any("vision" in str(value).lower() for value in families):
+                return True
+    return False
+
+
 class OllamaDetector(HighlightDetector):
     name = "ollama"
 
     def __init__(self, base_url: str = "http://localhost:11434", model: str = "qwen3.5:4b") -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
+
+    async def supports_images(self) -> bool:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=3.0)) as client:
+            try:
+                response = await client.post(
+                    f"{self.base_url}/api/show",
+                    json={"model": self.model},
+                )
+            except httpx.HTTPError as exc:
+                raise RuntimeError(
+                    f"Could not verify Ollama vision support for {self.model}: {exc}"
+                ) from exc
+        if response.status_code != 200:
+            raise RuntimeError(
+                f"Ollama returned HTTP {response.status_code} while checking model capabilities."
+            )
+        return ollama_model_supports_vision(response.json())
 
     async def _call_chat(
         self,

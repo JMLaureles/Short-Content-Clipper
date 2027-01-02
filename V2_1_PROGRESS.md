@@ -91,3 +91,12 @@ Updated: 2027-01-02
 - Automated browser suite passes 5 tests covering timeline opening, no-op clip click, duplicate, placement drag, and asset metadata.
 - Reload persistence, every shortcut/menu, and forced API-failure matrix still require broader manual or Playwright coverage.
 - Validation: frontend unit 26 passed; frontend build passed; backend 50 passed; Playwright 5 passed; `git diff --check` passed.
+
+### Phase E
+
+#### E1 — Done
+
+- Added `supports_images()` to detector interface with conservative default false.
+- Ollama checks `/api/show` capabilities and only accepts explicit `"vision"` capability.
+- Gemini verifies model metadata and fails honestly on unavailable metadata or unsupported image input.
+- Test: Ollama capability parser passes 5 highlight parser tests.
