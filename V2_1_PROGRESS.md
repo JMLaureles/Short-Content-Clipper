@@ -15,14 +15,13 @@ Updated: 2027-01-02
 
 - Added `.github/copilot-instructions.md` with authoritative documents, safety, and validation commands.
 
-### 0.3 — Not Started
-- **Status:** Done
+### 0.3 — Done
 - Added Playwright with a temporary storage/database web server, an FFmpeg-generated seeded video, and a seeded project browser test.
 - Test result: `npm run test:e2e` — 1 passed.
 
 ## Phase D — Fix, then finish
 
-- D1 through D11: Not Started.
+- D1 through D11: See individual task statuses below.
 
 ### D1 — Done
 - **Status:** Done
