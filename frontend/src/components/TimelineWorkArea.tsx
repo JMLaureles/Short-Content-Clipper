@@ -1068,18 +1068,20 @@ export function TimelineWorkArea({
                         <span
                           onPointerDown={(event) => {
                             event.stopPropagation();
+                            event.preventDefault();
                             startPlacementDrag(event, placement, "start");
                           }}
-                          className="absolute left-0 top-0 h-full w-1.5 cursor-ew-resize bg-white/20"
+                          className="absolute left-0 top-0 z-20 h-full w-1.5 cursor-ew-resize bg-white/20"
                           title="Trim placement start"
                         />
                         {placement.filename}
                         <span
                           onPointerDown={(event) => {
                             event.stopPropagation();
+                            event.preventDefault();
                             startPlacementDrag(event, placement, "end");
                           }}
-                          className="absolute right-0 top-0 h-full w-1.5 cursor-ew-resize bg-white/20"
+                          className="absolute right-0 top-0 z-20 h-full w-1.5 cursor-ew-resize bg-white/20"
                           title="Trim placement end"
                         />
                       </button>
