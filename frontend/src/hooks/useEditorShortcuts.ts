@@ -62,7 +62,8 @@ export function useEditorShortcuts({
           ) {
             video.currentTime = activeClipStart;
           }
-          void video.play().then(() => setIsPlaying(true)).catch(() => {});
+          setIsPlaying(true);
+          void video.play().catch(() => setIsPlaying(false));
         } else {
           video.pause();
           setIsPlaying(false);

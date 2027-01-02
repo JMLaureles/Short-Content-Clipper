@@ -874,6 +874,7 @@ export function VideoPreview916({
           </button>
           <button
             onClick={onTogglePlay}
+            title={isPlaying ? "Pause" : "Play"}
             className="flex items-center justify-center w-8 h-8 rounded-full bg-violet-600 hover:bg-violet-500 text-white transition"
           >
             {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}

@@ -889,7 +889,8 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
       if (activeClip && (v.currentTime < activeClip.start_time || v.currentTime >= activeClip.end_time)) {
         v.currentTime = activeClip.start_time;
       }
-      v.play().then(() => setIsPlaying(true)).catch(() => {});
+      setIsPlaying(true);
+      void v.play().catch(() => setIsPlaying(false));
     } else {
       v.pause();
       setIsPlaying(false);
