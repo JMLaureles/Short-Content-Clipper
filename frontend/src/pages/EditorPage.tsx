@@ -39,6 +39,7 @@ import {
   completeEditorHistoryEdit,
   createEditorHistory,
   hasPendingEditorHistoryEdits,
+  resetEditorHistory,
 } from "../utils/editorHistory";
 import type {
   CaptionCue,
@@ -1064,6 +1065,18 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
     action: "apply" | "discard" | "undo",
     proposalId: string
   ) => {
+    if (
+      action === "apply" &&
+      !window.confirm(
+        "Applying this AI proposal replaces the current clip set. Existing editor undo history will be cleared. Continue?"
+      )
+    ) return;
+    if (
+      action === "undo" &&
+      !window.confirm(
+        "Undoing this AI proposal replaces the clip set. Existing editor undo history will be cleared. Continue?"
+      )
+    ) return;
     setBusyProposalId(proposalId);
     setProposalMessage(null);
     try {
@@ -1084,6 +1097,23 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
             }
           : prev
       );
+      if (action === "apply" || action === "undo") {
+        const latest = dataRef.current
+          ? {
+              ...dataRef.current,
+              clips: result.clips,
+              ai_proposals: dataRef.current.ai_proposals.map((proposal) =>
+                proposal.id === result.proposal.id ? result.proposal : proposal
+              ),
+            }
+          : null;
+        if (latest) {
+          dataRef.current = latest;
+          setData(latest);
+          resetEditorHistory(historyRef.current, snapshotEditor(latest));
+          setHistoryVersion((version) => version + 1);
+        }
+      }
       setActiveClipId((current) =>
         result.clips.some((clip) => clip.id === current)
           ? current
@@ -1123,20 +1153,28 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
   };
 
   const handleAssetDelete = async (asset: ProjectAssetModel) => {
-    if (!window.confirm(`Delete ${asset.filename} and its timeline placements?`)) return;
+    if (
+      !window.confirm(
+        `Delete ${asset.filename} and its timeline placements? This also clears existing editor undo history because old snapshots would reference the deleted asset.`
+      )
+    ) return;
     try {
       await api.deleteProjectAsset(projectId, asset.id);
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              assets: prev.assets.filter((item) => item.id !== asset.id),
-              asset_placements: prev.asset_placements.filter(
-                (placement) => placement.asset_id !== asset.id
-              ),
-            }
-          : prev
-      );
+      const updated = dataRef.current
+        ? {
+            ...dataRef.current,
+            assets: dataRef.current.assets.filter((item) => item.id !== asset.id),
+            asset_placements: dataRef.current.asset_placements.filter(
+              (placement) => placement.asset_id !== asset.id
+            ),
+          }
+        : null;
+      if (updated) {
+        dataRef.current = updated;
+        setData(updated);
+        resetEditorHistory(historyRef.current, snapshotEditor(updated));
+        setHistoryVersion((version) => version + 1);
+      }
     } catch (e) {
       setAssetMessage(e instanceof Error ? e.message : "Could not delete the asset.");
     }

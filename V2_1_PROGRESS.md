@@ -31,3 +31,10 @@ Updated: 2027-01-02
 - Replaced the frontend restore call sequence with the atomic endpoint.
 - Failing test first confirmed; implementation tests pass for rejection, missing assets, and swapped overlay times.
 - Validation: frontend unit tests 22 passed; frontend build passed; backend suite 49 passed; Playwright seeded timeline test 1 passed; `git diff --check` passed.
+
+### D2 — Done
+
+- AI proposal Apply and Undo now ask for confirmation that existing editor undo history will be cleared.
+- Asset deletion now confirms that its placements and old snapshots will invalidate history.
+- Added `resetEditorHistory`, clearing past, future, pending edits, and stale snapshots after confirmed destructive/structural actions.
+- Validation: frontend unit tests 23 passed; frontend build passed; backend suite 49 passed; Playwright 1 passed; `git diff --check` passed.

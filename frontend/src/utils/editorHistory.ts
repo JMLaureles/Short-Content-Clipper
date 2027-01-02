@@ -35,6 +35,18 @@ export function createEditorHistory(present: EditorSnapshot | null = null): Edit
   };
 }
 
+export function resetEditorHistory(
+  history: EditorHistory,
+  present: EditorSnapshot
+): void {
+  history.past = [];
+  history.future = [];
+  history.present = present;
+  history.nextSequence = 0;
+  history.nextToCommit = 0;
+  history.pending.clear();
+}
+
 export function beginEditorHistoryEdit(history: EditorHistory): number {
   return history.nextSequence++;
 }

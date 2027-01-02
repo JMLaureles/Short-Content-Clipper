@@ -27,3 +27,9 @@ The application retains the existing Electron, React, FastAPI, SQLite, FFmpeg, a
 - The backend validates the complete snapshot, replaces caption cues, clips, and placements in one SQLite transaction, and preserves clip IDs/layer values, placement IDs/tracks/enabled state, and hook fields.
 - Placements referencing deleted assets are omitted and returned in `skipped_asset_placements`.
 - Placement times are validated against the snapshot rather than the pre-restore state, preventing false overlap failures when overlay times are swapped.
+
+## D2 history reset boundaries
+
+- Applying or undoing an AI clip proposal clears editor undo/redo history after confirmation.
+- Deleting a project asset clears editor undo/redo history after confirmation because old snapshots may reference the deleted asset.
+- `resetEditorHistory` clears past/future entries and pending edit sequences before establishing the current server snapshot as the new baseline.

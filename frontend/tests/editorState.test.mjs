@@ -8,6 +8,7 @@ import {
   commitEditorHistoryMove,
   completeEditorHistoryEdit,
   createEditorHistory,
+  resetEditorHistory,
 } from "../src/utils/editorHistory.ts";
 
 function placement(id, canvasX) {
@@ -27,6 +28,28 @@ function defer() {
   });
   return { promise, resolve, reject };
 }
+
+test("resetting editor history removes stale undo and redo entries", () => {
+  const initial = snapshot([placement("A", 0.1)]);
+  const history = createEditorHistory(initial);
+  const sequence = beginEditorHistoryEdit(history);
+  completeEditorHistoryEdit(
+    history,
+    sequence,
+    initial,
+    snapshot([placement("A", 0.8)])
+  );
+
+  assert.equal(history.past.length, 1);
+  const current = snapshot([], [
+    { id: "new-ai-clip", title: "AI result" },
+  ]);
+  resetEditorHistory(history, current);
+  assert.equal(history.past.length, 0);
+  assert.equal(history.future.length, 0);
+  assert.equal(history.pending.size, 0);
+  assert.deepEqual(history.present, current);
+});
 
 test("concurrent asset-drop responses merge into the latest editor data", async () => {
   let current = { asset_placements: [], untouched: "preserved" };
