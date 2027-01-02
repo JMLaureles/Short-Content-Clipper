@@ -4,12 +4,13 @@ Updated: 2027-01-02
 
 ## Phase 0 — Safety and test harness
 
-### 0.1 — Done
+### 0.1 — Done (re-verified 2027-01-02)
 
 - Added `storage/assets/*` to `.gitignore`.
 - Verified tracked `storage/` files are placeholders only; project asset media is not tracked and remains on disk.
 - Real SQLite backup location: `C:\Users\Asus\Desktop\Coding Projects\v2-full-implementation-backups\2027-01-02\content_clipper.db`
 - Backup integrity check: `ok`; SQLite `user_version`: `6`.
+- Recheck: `git ls-files storage` contains only `.gitkeep` placeholders; `git check-ignore storage/assets/verification.tmp` confirms asset files are ignored.
 
 ### 0.2 — Done
 
@@ -17,11 +18,11 @@ Updated: 2027-01-02
 
 ### 0.3 — Done
 - Added Playwright with a temporary storage/database web server, an FFmpeg-generated seeded video, and a seeded project browser test.
-- Test result: `npm run test:e2e` — 1 passed.
+- Test result: `npm run test:e2e` — 12 passed in the current expanded suite.
 
 ## Phase D — Fix, then finish
 
-- D1 through D11: See individual task statuses below.
+- D1-D6, D9, and D10 are done; D7 and D8 are implemented with remaining manual checks; D11 is implemented with remaining acceptance gaps below.
 
 ### D1 — Done
 - **Status:** Done
@@ -66,15 +67,17 @@ Updated: 2027-01-02
 - Split and Cut now use distinct toolbar icons.
 - Validation: frontend unit tests 26 passed; frontend build passed; backend suite 49 passed; Playwright 3 passed; `git diff --check` passed.
 
-### D7 — Done
+### D7 — Implemented, needs manual check
 
 - Placement bars support timeline move and left/right trim, update one placement API request at pointer-up, and surface overlap/API errors.
-- Browser drag test passed for the seeded footage placement.
+- Browser drag test passed for moving the seeded footage placement. Browser test confirms both trim handles are present; the trim-drag gesture itself remains unverified.
 
 ### D8 — Implemented, needs manual check
 
-- Added object-type-aware context actions for clip split/trim, caption edit, hook edit, placement fit/layer order, copy/cut/paste/duplicate/delete.
-- Clip mute and caption merge/split menus remain not implemented; the existing caption editing tab is the supported path.
+- Added clip mute, caption split, and merge-with-next actions alongside existing split/trim/edit/layer-order/copy/cut/paste/duplicate/delete actions.
+- Clip mute persists through restore and clip split, mutes preview audio, and is applied to base-source export audio.
+- Browser-tested clip mute and caption merge/split. Remaining manual checks: hook/placement menus and export audio output.
+- Empty-timeline Add track remains deferred: current schema persists per-item `track_id` but has no track entity to persist a blank track. Adding one would change the project data design.
 
 ### D9 — Done
 
@@ -83,13 +86,14 @@ Updated: 2027-01-02
 
 ### D10 — Done
 
-- Seeded browser footage asset is visible in the Asset tab with filename and footage metadata.
+- Browser test confirms the footage card, video thumbnail, filename, type, and duration metadata. Fallback-icon and drop-feedback combinations are not covered by this test.
 
 ### D11 — Implemented, needs manual check
 
-- Automated browser suite passes 5 tests covering timeline opening, no-op clip click, duplicate, placement drag, and asset metadata.
-- Reload persistence, every shortcut/menu, and forced API-failure matrix still require broader manual or Playwright coverage.
-- Validation: frontend unit 26 passed; frontend build passed; backend 50 passed; Playwright 5 passed; `git diff --check` passed.
+- Expanded Playwright suite passes 12 tests covering D2 asset-delete history reset, D4 mixed selection, D6 Space playback/text-field guard, D7 move and trim-handle visibility, D8 mute/caption menus, D10 footage thumbnail/metadata, E5 mode disablement, and D11 undo/redo/reload.
+- Not verified: D7 trim gesture itself, every remaining context-menu action, forced API failures, fallback icons, and export mute audio parity.
+- E1 Gemini capability check now uses actual SDK metadata fields (`name`, `supported_actions`) with a regression test; no real/paid Gemini API call was made.
+- Final validation: frontend unit tests 26 passed; frontend build passed; backend suite 56 passed; Playwright 12 passed; `git diff --check` passed.
 
 ### Phase E
 
@@ -97,8 +101,8 @@ Updated: 2027-01-02
 
 - Added `supports_images()` to detector interface with conservative default false.
 - Ollama checks `/api/show` capabilities and only accepts explicit `"vision"` capability.
-- Gemini verifies model metadata and fails honestly on unavailable metadata or unsupported image input.
-- Test: Ollama capability parser passes 5 highlight parser tests.
+- Gemini checks the real `Model` metadata fields (`name`, `supported_actions`) and recognizes Gemini `generateContent` models without requiring a nonexistent modality field.
+- Regression tests cover a multimodal Gemini Flash model and a non-generation embedding model; no live API call was made.
 
 #### E2 — Done
 
@@ -114,3 +118,7 @@ Updated: 2027-01-02
 #### E4–E7 — Not Started
 
 - Visual observation storage/provider image inputs, visual/combined pipeline behavior, chunked combined context, and reproducibility metadata remain the next Phase E work.
+
+### E5 safety gate
+
+- Visual and combined analysis choices are disabled in the editor until E5 pipeline support exists. Saving output settings keeps `analysis_mode` at `transcript`.

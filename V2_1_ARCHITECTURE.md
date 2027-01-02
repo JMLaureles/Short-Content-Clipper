@@ -60,12 +60,20 @@ The application retains the existing Electron, React, FastAPI, SQLite, FFmpeg, a
 - Placement bars support pointer move and left/right trim, with track reassignment and one API save at pointer-up.
 - Context menus include object-type actions for split/trim, caption edit, hook edit, placement fit, and z-index changes.
 - Asset placements persist `z_index`; preview and FFmpeg export apply ascending z-index order.
-- Playwright currently verifies timeline opening, no-op clip selection, duplicate, placement drag, and asset-browser metadata.
-- Reload persistence, complete menu/shortcut combinations, and forced-failure browser matrices remain manual-verification items.
+- Playwright verifies timeline opening, no-op clip selection, duplicate, mixed selection/right-click, Space playback, placement movement and trim-handle visibility, asset thumbnail/metadata, clip mute, caption merge/split, history reset, and undo/redo/reload.
+- The placement trim drag, all menu combinations, forced API failures, fallback icons, and export mute parity remain unverified.
+
+### D8 context actions and clip mute
+
+- Clip-level `muted` is a persisted SQLite column with a default of false. Timeline restore, replacement, creation, and clip splitting carry the value.
+- Preview combines the clip mute state with the preview's temporary mute control. Export silences the base-source audio for muted clips.
+- Context actions support mute/unmute and caption split/merge-with-next in addition to existing edit, split, trim, duplicate, delete, fit, and layer-order actions.
+- Empty “Add track” is not implemented: timeline tracks currently exist only as per-item `track_id` values, with no persisted track entity.
 
 ## Phase E visual understanding
 
-- Detector providers expose `supports_images()`; Ollama requires explicit `/api/show` vision capability and Gemini requires verifiable image/multimodal metadata.
+- Detector providers expose `supports_images()`; Ollama requires explicit `/api/show` vision capability. Gemini checks the real SDK `Model.name` and `supported_actions` fields; its metadata has no modality/capabilities field.
 - Frame extraction supports interval sampling, JPEG caching keyed by source/settings, timestamped output, resizing, and hard frame caps.
 - Projects persist `analysis_mode` and frame interval/max count; the editor exposes settings alongside output dimensions.
+- The editor disables visual and combined modes and keeps saved settings in transcript mode until E5 pipeline routing is implemented.
 - Visual observations, provider image inputs, visual/combined pipeline routing, and reproducibility metadata are not yet implemented.

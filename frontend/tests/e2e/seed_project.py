@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +12,7 @@ backend_dir = repo_root / "backend"
 sys.path.insert(0, str(backend_dir))
 
 from app import db  # noqa: E402
+from app.models import CaptionCue  # noqa: E402
 
 
 db.init_db()
@@ -73,6 +75,16 @@ db.create_clip(
         "hook_text": "Seed Hook",
     },
 )
+db.replace_caption_cues(
+    project_id,
+    [
+        CaptionCue(id=0, start=1.0, end=4.0, text="First caption words"),
+        CaptionCue(id=1, start=4.0, end=8.0, text="Next caption words"),
+    ],
+)
+asset_path = storage_dir / "assets" / project_id / "e2e-seed.mp4"
+asset_path.parent.mkdir(parents=True, exist_ok=True)
+shutil.copy2(video_path, asset_path)
 asset = db.create_project_asset(
     {
         "id": "e2e-footage",
@@ -84,7 +96,7 @@ asset = db.create_project_asset(
         "duration": 10.0,
         "width": 360,
         "height": 640,
-        "path": str(video_path),
+        "path": str(asset_path),
     }
 )
 db.create_asset_placement(

@@ -5,7 +5,7 @@ Reviewed at commit `05ef696` ("v2.1D Attempt 2") on `v2/full-implementation`. Fi
 ## Kickoff prompt (paste into Copilot agent mode)
 
 ```text
-Read V2_1_COPILOT_PLAN.md, V2_1_ROADMAP.md, V2_ROADMAP.md, V2_PROGRESS.md and V2_ARCHITECTURE.md.
+Read V2_1_COPILOT_PLAN.md, V2_1_ROADMAP.md, V2_ROADMAP.md, V2_1_PROGRESS.md and V2_ARCHITECTURE.md.
 V2_1_ROADMAP.md defines the requirements for Phases D-G; the plan defines task order.
 First follow "Resuming after an interruption". Then execute the remaining tasks in order.
 Follow the Operating rules exactly. Continue without asking me unless a Stop condition applies.
@@ -19,7 +19,7 @@ Follow the Operating rules exactly. Continue without asking me unless a Stop con
 4. No reset, force, `git clean`, or deleting user projects or media. Before the first schema change, copy `storage/*.db*` to a dated backup folder outside the repo.
 5. Write a failing test first for each bug. Add new frontend test files to the `test` script in `frontend/package.json`, which lists files one by one.
 6. Before each commit: `npm test` and `npm run build` in `frontend/`, the backend `pytest` suite in `backend/`, and `git diff --check`. All must pass.
-7. After each task, record in `V2_PROGRESS.md`: ID, what changed, actual test results, and anything unverified.
+7. After each task, record in `V2_1_PROGRESS.md`: ID, what changed, actual test results, and anything unverified.
 8. A UI task is "done" only with a passing browser test. Otherwise mark it "implemented, needs manual check" and continue.
 9. Tests use a temporary database and storage folder, never the real ones.
 
@@ -29,7 +29,7 @@ Follow the Operating rules exactly. Continue without asking me unless a Stop con
 
 Work can stop at any point (quota, crash, closed window).
 
-1. When starting a task, first write `<ID>: IN PROGRESS` in `V2_PROGRESS.md`, with the steps planned. Update it after each step.
+1. When starting a task, first write `<ID>: IN PROGRESS` in `V2_1_PROGRESS.md`, with the steps planned. Update it after each step.
 2. On large tasks, commit each step that passes all checks: `v2.1 <ID> (part 1): <summary>`. This is the exception to one commit per task.
 3. On resume, run `git status` and `git diff`. If a task is IN PROGRESS, treat uncommitted changes as its partial work: review them, run the tests, and finish that task. Never discard them.
 4. If uncommitted changes don't match the IN PROGRESS task, stop and ask.
