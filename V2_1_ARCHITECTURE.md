@@ -33,3 +33,9 @@ The application retains the existing Electron, React, FastAPI, SQLite, FFmpeg, a
 - Applying or undoing an AI clip proposal clears editor undo/redo history after confirmation.
 - Deleting a project asset clears editor undo/redo history after confirmation because old snapshots may reference the deleted asset.
 - `resetEditorHistory` clears past/future entries and pending edit sequences before establishing the current server snapshot as the new baseline.
+
+## D3 no-op edit detection
+
+- Snapshot equality ignores server-only clip export timestamps and export paths.
+- Clip patch application skips saves when no user-controlled field differs.
+- Timeline pointer-up and numeric changes therefore do not create undo entries for unchanged values.

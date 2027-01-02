@@ -40,6 +40,7 @@ import {
   createEditorHistory,
   hasPendingEditorHistoryEdits,
   resetEditorHistory,
+  clipPatchChangesClip,
 } from "../utils/editorHistory";
 import type {
   CaptionCue,
@@ -714,6 +715,13 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
     const before = beforeOverride ?? patchBeforeRef.current[clipId] ??
       (currentData ? snapshotEditor(currentData) : null);
     if (!before) return;
+    const currentClip = currentData?.clips.find((clip) => clip.id === clipId);
+    if (currentClip && !clipPatchChangesClip(currentClip, patch)) {
+      delete patchBeforeRef.current[clipId];
+      delete patchHistorySequenceRef.current[clipId];
+      delete patchTimersRef.current[clipId];
+      return;
+    }
     patchBeforeRef.current[clipId] = before;
     patchHistorySequenceRef.current[clipId] ??= beginEdit();
     const revision = (patchRevisionRef.current[clipId] ?? 0) + 1;

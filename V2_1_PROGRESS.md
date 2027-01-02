@@ -38,3 +38,10 @@ Updated: 2027-01-02
 - Asset deletion now confirms that its placements and old snapshots will invalidate history.
 - Added `resetEditorHistory`, clearing past, future, pending edits, and stale snapshots after confirmed destructive/structural actions.
 - Validation: frontend unit tests 23 passed; frontend build passed; backend suite 49 passed; Playwright 1 passed; `git diff --check` passed.
+
+### D3 — Done
+
+- Added canonical snapshot equality that ignores `updated_at`, `export_path`, and `export_url`.
+- Added clip-patch no-op detection so clicking or pointer-up with unchanged bounds does not start undo history or save a clip.
+- Added a Playwright assertion that clicking the active seed clip leaves Undo and Redo disabled.
+- Validation: frontend unit tests 24 passed; frontend build passed; backend suite 49 passed; Playwright 2 passed; `git diff --check` passed.

@@ -9,6 +9,8 @@ import {
   completeEditorHistoryEdit,
   createEditorHistory,
   resetEditorHistory,
+  clipPatchChangesClip,
+  editorSnapshotsEqual,
 } from "../src/utils/editorHistory.ts";
 
 function placement(id, canvasX) {
@@ -28,6 +30,33 @@ function defer() {
   });
   return { promise, resolve, reject };
 }
+
+test("D3 no-op clips and snapshots ignore server-only fields", () => {
+  const clip = {
+    id: "clip-1",
+    start_time: 2,
+    end_time: 8,
+    segments: [{ start: 2, end: 8 }],
+    updated_at: "old",
+    export_path: null,
+    export_url: null,
+  };
+  assert.equal(
+    clipPatchChangesClip(clip, {
+      start_time: 2,
+      end_time: 8,
+      segments: [{ start: 2, end: 8 }],
+    }),
+    false
+  );
+  assert.equal(
+    editorSnapshotsEqual(
+      snapshot([], [{ ...clip, updated_at: "old" }]),
+      snapshot([], [{ ...clip, updated_at: "new", export_path: "/tmp/export.mp4" }])
+    ),
+    true
+  );
+});
 
 test("resetting editor history removes stale undo and redo entries", () => {
   const initial = snapshot([placement("A", 0.1)]);

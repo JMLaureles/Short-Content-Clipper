@@ -47,6 +47,46 @@ export function resetEditorHistory(
   history.pending.clear();
 }
 
+export function clipPatchChangesClip(
+  clip: ClipModel,
+  patch: Partial<ClipModel>
+): boolean {
+  for (const [key, value] of Object.entries(patch)) {
+    if (
+      key === "updated_at" ||
+      key === "export_path" ||
+      key === "export_url"
+    ) continue;
+    if (value !== undefined &&
+      JSON.stringify((clip as unknown as Record<string, unknown>)[key]) !==
+        JSON.stringify(value)
+    ) return true;
+  }
+  return false;
+}
+
+export function editorSnapshotsEqual(
+  left: EditorSnapshot,
+  right: EditorSnapshot
+): boolean {
+  const canonical = (snapshot: EditorSnapshot) => ({
+    clips: snapshot.clips.map((clip) => {
+      const copy = { ...clip } as Record<string, unknown>;
+      delete copy.updated_at;
+      delete copy.export_path;
+      delete copy.export_url;
+      return copy;
+    }),
+    caption_cues: snapshot.caption_cues,
+    asset_placements: snapshot.asset_placements.map((placement) => {
+      const copy = { ...placement } as Record<string, unknown>;
+      delete copy.updated_at;
+      return copy;
+    }),
+  });
+  return JSON.stringify(canonical(left)) === JSON.stringify(canonical(right));
+}
+
 export function beginEditorHistoryEdit(history: EditorHistory): number {
   return history.nextSequence++;
 }
@@ -100,7 +140,7 @@ function drainPendingEdits(history: EditorHistory): number {
     const before = history.present ?? change.before;
     const after = mergeEditorSnapshotChanges(change.before, change.after, before);
     history.present = after;
-    if (JSON.stringify(before) === JSON.stringify(after)) continue;
+    if (editorSnapshotsEqual(before, after)) continue;
 
     history.past.push({ before, after });
     if (history.past.length > 50) history.past.shift();
