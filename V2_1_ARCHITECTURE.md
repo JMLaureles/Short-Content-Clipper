@@ -65,3 +65,6 @@ The application retains the existing Electron, React, FastAPI, SQLite, FFmpeg, a
 ## Phase E visual understanding
 
 - Detector providers expose `supports_images()`; Ollama requires explicit `/api/show` vision capability and Gemini requires verifiable image/multimodal metadata.
+- Frame extraction supports interval sampling, JPEG caching keyed by source/settings, timestamped output, resizing, and hard frame caps.
+- Projects persist `analysis_mode` and frame interval/max count; the editor exposes settings alongside output dimensions.
+- Visual observations, provider image inputs, visual/combined pipeline routing, and reproducibility metadata are not yet implemented.

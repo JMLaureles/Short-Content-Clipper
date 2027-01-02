@@ -38,6 +38,7 @@ export interface TranscriptData {
 
 export type TranscriptionMode = "auto" | "specified" | "off";
 export type TranscriptionStatus = "pending" | "running" | "completed" | "skipped" | "failed";
+export type AnalysisMode = "transcript" | "visual" | "combined";
 export type HighlightAnalysisStatus =
   | "pending"
   | "transcript_ai"
@@ -168,6 +169,9 @@ export interface ProjectModel {
   transcription_status: TranscriptionStatus;
   captions_enabled: boolean;
   highlight_analysis_status: HighlightAnalysisStatus;
+  analysis_mode: AnalysisMode;
+  frame_interval_seconds: number;
+  frame_max_count: number;
   created_at: string;
   clip_count: number;
   latest_job_id: string | null;

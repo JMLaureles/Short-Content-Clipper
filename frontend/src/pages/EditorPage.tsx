@@ -49,6 +49,7 @@ import {
   clipPatchChangesClip,
 } from "../utils/editorHistory";
 import type {
+  AnalysisMode,
   CaptionCue,
   AssetPlacementModel,
   ProjectAssetModel,
@@ -146,6 +147,9 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
   const [outputSettingsOpen, setOutputSettingsOpen] = useState(false);
   const [outputWidthDraft, setOutputWidthDraft] = useState(1080);
   const [outputHeightDraft, setOutputHeightDraft] = useState(1920);
+  const [analysisModeDraft, setAnalysisModeDraft] = useState<AnalysisMode>("transcript");
+  const [frameIntervalDraft, setFrameIntervalDraft] = useState(2);
+  const [frameMaxDraft, setFrameMaxDraft] = useState(24);
   const [busyProposalId, setBusyProposalId] = useState<string | null>(null);
   const [proposalMessage, setProposalMessage] = useState<string | null>(null);
   const [assetMessage, setAssetMessage] = useState<string | null>(null);
@@ -221,6 +225,9 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
       }
       setOutputWidthDraft(detail.project.output_width);
       setOutputHeightDraft(detail.project.output_height);
+      setAnalysisModeDraft(detail.project.analysis_mode ?? "transcript");
+      setFrameIntervalDraft(detail.project.frame_interval_seconds ?? 2);
+      setFrameMaxDraft(detail.project.frame_max_count ?? 24);
       setVideoDuration(detail.project.duration || 0);
       if (detail.clips.length > 0) {
         setActiveClipId((prev) =>
@@ -1017,12 +1024,18 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
     }
     try {
       setSavingLabel("Saving output dimensions...");
-      const project = await api.updateOutputDimensions(
+      await api.updateOutputDimensions(
         projectId,
         outputWidthDraft,
         outputHeightDraft
       );
-      setData((prev) => (prev ? { ...prev, project } : prev));
+      const withAnalysis = await api.updateAnalysisSettings(
+        projectId,
+        analysisModeDraft,
+        frameIntervalDraft,
+        frameMaxDraft
+      );
+      setData((prev) => (prev ? { ...prev, project: withAnalysis } : prev));
       setSavingLabel("Output dimensions saved");
       setTimeout(() => setSavingLabel((value) => value === "Output dimensions saved" ? null : value), 1800);
     } catch (e) {
@@ -1531,11 +1544,59 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
                     setOutputHeightDraft(height);
                   }}
                 />
+                <label className="mt-3 block text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
+                  Analysis mode
+                </label>
+                <select
+                  value={analysisModeDraft}
+                  onChange={(event) =>
+                    setAnalysisModeDraft(event.target.value as AnalysisMode)
+                  }
+                  className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-2 text-xs text-zinc-200"
+                >
+                  <option value="transcript">Transcript</option>
+                  <option value="visual">Visual</option>
+                  <option value="combined">Combined</option>
+                </select>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <label className="text-[10px] text-zinc-500">
+                    Frame interval (s)
+                    <input
+                      type="number"
+                      min={0.25}
+                      max={60}
+                      step={0.25}
+                      value={frameIntervalDraft}
+                      onChange={(event) =>
+                        setFrameIntervalDraft(
+                          Math.max(0.25, Math.min(60, Number(event.target.value) || 0.25))
+                        )
+                      }
+                      className="mt-1 w-full rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-200"
+                    />
+                  </label>
+                  <label className="text-[10px] text-zinc-500">
+                    Max frames
+                    <input
+                      type="number"
+                      min={1}
+                      max={120}
+                      step={1}
+                      value={frameMaxDraft}
+                      onChange={(event) =>
+                        setFrameMaxDraft(
+                          Math.max(1, Math.min(120, Number(event.target.value) || 1))
+                        )
+                      }
+                      className="mt-1 w-full rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-200"
+                    />
+                  </label>
+                </div>
                 <button
                   onClick={() => void saveOutputDimensions()}
                   className="mt-3 w-full rounded-lg bg-violet-600 px-3 py-2 text-xs font-semibold text-white hover:bg-violet-500"
                 >
-                  Save output dimensions
+                  Save output and analysis settings
                 </button>
               </div>
             )}

@@ -26,6 +26,7 @@ from ..models import (
     TimelineRestoreRequest,
     TimelineRestoreResponse,
     SkippedAssetPlacement,
+    AnalysisSettingsRequest,
     _validate_output_dimensions,
     _validate_transcription_options,
 )
@@ -417,6 +418,23 @@ async def update_project_captions(
         return db.replace_caption_cues(project_id, payload.cues)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.patch("/{project_id}/analysis-settings", response_model=ProjectModel)
+async def update_analysis_settings(
+    project_id: str, payload: AnalysisSettingsRequest
+) -> ProjectModel:
+    if not db.get_project(project_id):
+        raise HTTPException(status_code=404, detail="Project not found.")
+    project = db.update_project(
+        project_id,
+        analysis_mode=payload.analysis_mode,
+        frame_interval_seconds=payload.frame_interval_seconds,
+        frame_max_count=payload.frame_max_count,
+    )
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    return project
 
 
 @router.patch("/{project_id}/output-dimensions", response_model=ProjectModel)

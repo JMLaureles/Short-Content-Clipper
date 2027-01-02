@@ -295,6 +295,9 @@ class ProjectModel(BaseModel):
     highlight_analysis_status: Literal[
         "pending", "transcript_ai", "fallback_no_transcript", "fallback_no_candidates"
     ] = "pending"
+    analysis_mode: Literal["transcript", "visual", "combined"] = "transcript"
+    frame_interval_seconds: float = Field(default=2.0, ge=0.25, le=60.0)
+    frame_max_count: int = Field(default=24, ge=1, le=120)
     created_at: str = ""
     clip_count: int = 0
     latest_job_id: str | None = None
@@ -330,6 +333,12 @@ class CaptionCueTrackUpdateRequest(BaseModel):
         if len(ids) != len(set(ids)):
             raise ValueError("Caption cue IDs must be unique.")
         return self
+
+
+class AnalysisSettingsRequest(BaseModel):
+    analysis_mode: Literal["transcript", "visual", "combined"] = "transcript"
+    frame_interval_seconds: float = Field(default=2.0, ge=0.25, le=60.0)
+    frame_max_count: int = Field(default=24, ge=1, le=120)
 
 
 class TimelineRestoreRequest(BaseModel):

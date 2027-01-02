@@ -100,3 +100,18 @@ Updated: 2027-01-02
 - Ollama checks `/api/show` capabilities and only accepts explicit `"vision"` capability.
 - Gemini verifies model metadata and fails honestly on unavailable metadata or unsupported image input.
 - Test: Ollama capability parser passes 5 highlight parser tests.
+
+#### E2 — Done
+
+- Added `backend/app/services/frames.py` with timestamped interval sampling, FFmpeg JPEG extraction, hard frame count cap, source/settings cache key, and cached SHA-256 validation.
+- Generated-video test passes: 3 frames, timestamps, JPEG signature, and cache reuse.
+
+#### E3 — Done
+
+- Added project `analysis_mode` (`transcript`, `visual`, `combined`) and frame interval/max-count settings with idempotent SQLite columns.
+- Added API `PATCH /api/projects/{id}/analysis-settings` and editor output/settings controls.
+- API test passes for persisted combined/interval/frame-limit settings.
+
+#### E4–E7 — Not Started
+
+- Visual observation storage/provider image inputs, visual/combined pipeline behavior, chunked combined context, and reproducibility metadata remain the next Phase E work.

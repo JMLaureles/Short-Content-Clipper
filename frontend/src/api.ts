@@ -1,4 +1,5 @@
 import type {
+  AnalysisMode,
   AIProvider,
   AssetPlacementModel,
   AIEditProposal,
@@ -170,6 +171,22 @@ export const api = {
       `/api/projects/${projectId}/proposals/${proposalId}/undo`,
       { method: "POST" }
     ),
+
+  updateAnalysisSettings: (
+    projectId: string,
+    analysisMode: AnalysisMode,
+    frameIntervalSeconds: number,
+    frameMaxCount: number
+  ) =>
+    request<ProjectModel>(`/api/projects/${projectId}/analysis-settings`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        analysis_mode: analysisMode,
+        frame_interval_seconds: frameIntervalSeconds,
+        frame_max_count: frameMaxCount,
+      }),
+    }),
 
   updateOutputDimensions: (projectId: string, output_width: number, output_height: number) =>
     request<ProjectModel>(`/api/projects/${projectId}/output-dimensions`, {

@@ -135,6 +135,39 @@ def test_timeline_restore_endpoint_is_atomic_and_preserves_tracks_and_ids():
         db.delete_project(pid)
 
 
+def test_analysis_settings_persist_and_validate():
+    db.init_db()
+    pid = "analysis_settings"
+    db.create_project(
+        {
+            "id": pid,
+            "title": "Analysis Settings",
+            "source_type": "upload",
+            "video_path": None,
+            "duration": 20.0,
+            "prompt": "Test",
+        }
+    )
+    try:
+        response = client.patch(
+            f"/api/projects/{pid}/analysis-settings",
+            json={
+                "analysis_mode": "combined",
+                "frame_interval_seconds": 1.5,
+                "frame_max_count": 30,
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["analysis_mode"] == "combined"
+        assert response.json()["frame_interval_seconds"] == 1.5
+        assert response.json()["frame_max_count"] == 30
+        detail = client.get(f"/api/projects/{pid}")
+        assert detail.status_code == 200
+        assert detail.json()["project"]["analysis_mode"] == "combined"
+    finally:
+        db.delete_project(pid)
+
+
 def test_asset_placement_z_index_persists_after_reload():
     db.init_db()
     pid = "placement_z_index"

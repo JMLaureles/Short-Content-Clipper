@@ -74,6 +74,9 @@ def init_db() -> None:
                     transcription_status TEXT NOT NULL DEFAULT 'pending',
                     captions_enabled INTEGER NOT NULL DEFAULT 1,
                     highlight_analysis_status TEXT NOT NULL DEFAULT 'pending',
+                    analysis_mode TEXT NOT NULL DEFAULT 'transcript',
+                    frame_interval_seconds REAL NOT NULL DEFAULT 2.0,
+                    frame_max_count INTEGER NOT NULL DEFAULT 24,
                     created_at TEXT NOT NULL
                 );
 
@@ -224,6 +227,9 @@ def init_db() -> None:
             _ensure_column(conn, "projects", "output_width", "INTEGER NOT NULL DEFAULT 1080")
             _ensure_column(conn, "projects", "output_height", "INTEGER NOT NULL DEFAULT 1920")
             _ensure_column(conn, "projects", "overlap_threshold", "REAL NOT NULL DEFAULT 0.75")
+            _ensure_column(conn, "projects", "analysis_mode", "TEXT NOT NULL DEFAULT 'transcript'")
+            _ensure_column(conn, "projects", "frame_interval_seconds", "REAL NOT NULL DEFAULT 2.0")
+            _ensure_column(conn, "projects", "frame_max_count", "INTEGER NOT NULL DEFAULT 24")
             _ensure_column(conn, "transcripts", "source_sha256", "TEXT")
             _ensure_column(conn, "transcripts", "requested_mode", "TEXT")
             _ensure_column(conn, "transcripts", "requested_language", "TEXT")
@@ -301,6 +307,9 @@ def _row_to_project(row: sqlite3.Row, clip_count: int = 0, latest_job_id: str | 
         transcription_status=row["transcription_status"] or "pending",
         captions_enabled=bool(row["captions_enabled"]),
         highlight_analysis_status=row["highlight_analysis_status"] or "pending",
+        analysis_mode=row["analysis_mode"] if row["analysis_mode"] in ("transcript", "visual", "combined") else "transcript",
+        frame_interval_seconds=float(row["frame_interval_seconds"] or 2.0),
+        frame_max_count=int(row["frame_max_count"] or 24),
         created_at=row["created_at"],
         clip_count=clip_count,
         latest_job_id=latest_job_id,
@@ -441,8 +450,9 @@ def create_project(data: dict[str, Any]) -> ProjectModel:
                     duration, width, height, fps, status, prompt, provider, model,
                     mode, min_duration, max_duration, max_clips, overlap_threshold, transcription_mode,
                     transcription_language, transcription_status, captions_enabled,
-                    highlight_analysis_status, output_width, output_height, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    highlight_analysis_status, output_width, output_height,
+                    analysis_mode, frame_interval_seconds, frame_max_count, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     data["id"],
@@ -471,6 +481,9 @@ def create_project(data: dict[str, Any]) -> ProjectModel:
                     data.get("highlight_analysis_status", "pending"),
                     data.get("output_width", 1080),
                     data.get("output_height", 1920),
+                    data.get("analysis_mode", "transcript"),
+                    float(data.get("frame_interval_seconds", 2.0)),
+                    int(data.get("frame_max_count", 24)),
                     now,
                 ),
             )
