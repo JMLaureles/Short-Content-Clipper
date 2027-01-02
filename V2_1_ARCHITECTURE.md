@@ -46,3 +46,10 @@ The application retains the existing Electron, React, FastAPI, SQLite, FFmpeg, a
 - Timeline and canvas object pointer handlers reject right/middle pointer buttons.
 - Duplicate uses a temporary payload so Ctrl+D does not replace the normal copy/paste clipboard.
 - Pasted placements choose a free same-type track and restore their enabled state.
+
+## D5/D6 command and shortcut extraction
+
+- `useEditorShortcuts` owns global editor key handling and shares the existing copy/cut/paste/duplicate/delete/undo/redo/select-all callbacks.
+- Space toggles playback outside text fields and buttons and is suppressed in modal/key-repeat contexts.
+- Text selection preserves browser-native Ctrl/Cmd+C behavior.
+- Split and Cut have distinct toolbar icons.

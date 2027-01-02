@@ -53,3 +53,16 @@ Updated: 2027-01-02
 - Ctrl+D now duplicates through a temporary clipboard payload and restores the previous clipboard.
 - Placement paste/duplicate chooses the next free same-type track and restores the placement enabled state.
 - Validation: frontend unit tests 26 passed; frontend build passed; backend suite 49 passed; Playwright 3 passed; `git diff --check` passed.
+
+### D5 — Done
+
+- Added `useEditorShortcuts` and moved global editor key handling behind it.
+- Toolbar, context menus, and keyboard paths continue to use the existing shared command callbacks.
+
+### D6 — Done
+
+- Added Space playback toggle, with key repeat, text fields, focused buttons, and modal guards.
+- Ctrl+C preserves normal browser copy when text is selected.
+- Editor shortcuts are disabled while output/export modals are open.
+- Split and Cut now use distinct toolbar icons.
+- Validation: frontend unit tests 26 passed; frontend build passed; backend suite 49 passed; Playwright 3 passed; `git diff --check` passed.

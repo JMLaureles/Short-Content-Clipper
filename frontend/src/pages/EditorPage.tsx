@@ -37,6 +37,7 @@ import {
 } from "../utils/editorCommands";
 import { pasteCaptionGroup } from "../utils/captionPaste";
 import { addAssetPlacement, removeAssetPlacement } from "../utils/editorData";
+import { useEditorShortcuts } from "../hooks/useEditorShortcuts";
 import {
   beginEditorHistoryEdit,
   cancelEditorHistoryEdit,
@@ -665,70 +666,6 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
     [selectedIds]
   );
 
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        (target.isContentEditable ||
-          target.matches("input, textarea, select, [role='textbox']"))
-      ) {
-        return;
-      }
-      if (event.key === "Escape") {
-        if (contextMenu) setContextMenu(null);
-        else setSelectedIds(new Set());
-        return;
-      }
-      if (
-        (event.key === "Delete" || event.key === "Backspace") &&
-        selectedIds.size > 0
-      ) {
-        event.preventDefault();
-        void deleteSelection();
-        return;
-      }
-      if (!(event.ctrlKey || event.metaKey)) return;
-      const key = event.key.toLowerCase();
-      if (key === "z") {
-        event.preventDefault();
-        if (event.shiftKey) redoEdit();
-        else undoEdit();
-      } else if (key === "y") {
-        event.preventDefault();
-        redoEdit();
-      } else if (key === "c") {
-        event.preventDefault();
-        copySelection();
-      } else if (key === "x") {
-        event.preventDefault();
-        cutSelection();
-      } else if (key === "v") {
-        event.preventDefault();
-        void pasteSelection();
-      } else if (key === "d") {
-        event.preventDefault();
-        duplicateSelection();
-      } else if (key === "a") {
-        event.preventDefault();
-        setSelectedIds(new Set(selectableIds()));
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [
-    contextMenu,
-    copySelection,
-    cutSelection,
-    duplicateSelection,
-    pasteSelection,
-    redoEdit,
-    deleteSelection,
-    selectableIds,
-    selectedIds,
-    undoEdit,
-  ]);
-
   const commitClipPatch = useCallback((
     clipId: string,
     patch: Partial<ClipModel>,
@@ -957,6 +894,26 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
       setIsPlaying(false);
     }
   };
+
+  useEditorShortcuts({
+    modalOpen: outputSettingsOpen || exportModalOpen,
+    contextMenuOpen: contextMenu !== null,
+    closeContextMenu: () => setContextMenu(null),
+    clearSelection: () => setSelectedIds(new Set()),
+    deleteSelection: () => void deleteSelection(),
+    undo: undoEdit,
+    redo: redoEdit,
+    copy: copySelection,
+    cut: cutSelection,
+    paste: () => void pasteSelection(),
+    duplicate: duplicateSelection,
+    selectAll: () => setSelectedIds(new Set(selectableIds())),
+    selectedIdsCount: selectedIds.size,
+    videoRef,
+    setIsPlaying,
+    activeClipStart: activeClip?.start_time,
+    activeClipEnd: activeClip?.end_time,
+  });
 
   const handleAddManualClip = async () => {
     const currentData = dataRef.current;
@@ -1642,7 +1599,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
               }
               className="rounded-lg border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
             >
-              <Scissors className="h-4 w-4" />
+              <ListChecks className="h-4 w-4" />
             </button>
           )}
           <button
