@@ -20,3 +20,10 @@ The application retains the existing Electron, React, FastAPI, SQLite, FFmpeg, a
 - Visual understanding frame extraction
 - AI montage segment sequencing
 - Integration and parity QA
+
+## D1 atomic timeline restore
+
+- Timeline undo/redo now uses `POST /api/projects/{project_id}/timeline/restore` instead of separate caption, placement, and clip API calls.
+- The backend validates the complete snapshot, replaces caption cues, clips, and placements in one SQLite transaction, and preserves clip IDs/layer values, placement IDs/tracks/enabled state, and hook fields.
+- Placements referencing deleted assets are omitted and returned in `skipped_asset_placements`.
+- Placement times are validated against the snapshot rather than the pre-restore state, preventing false overlap failures when overlay times are swapped.

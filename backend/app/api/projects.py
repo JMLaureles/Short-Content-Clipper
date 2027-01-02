@@ -23,6 +23,9 @@ from ..models import (
     ProjectModel,
     ReanalyzeRequest,
     YouTubeProjectRequest,
+    TimelineRestoreRequest,
+    TimelineRestoreResponse,
+    SkippedAssetPlacement,
     _validate_output_dimensions,
     _validate_transcription_options,
 )
@@ -311,6 +314,45 @@ async def get_project_detail(project_id: str) -> ProjectDetailResponse:
         ai_proposals=db.list_ai_proposals(project_id),
         assets=db.list_project_assets(project_id),
         asset_placements=db.list_asset_placements(project_id),
+    )
+
+
+@router.post("/{project_id}/timeline/restore", response_model=TimelineRestoreResponse)
+async def restore_project_timeline(project_id: str, payload: TimelineRestoreRequest) -> TimelineRestoreResponse:
+    if not db.get_project(project_id):
+        raise HTTPException(status_code=404, detail="Project not found.")
+    try:
+        _, _, _, skipped = db.restore_project_timeline(
+            project_id,
+            payload.clips,
+            payload.caption_cues,
+            payload.placements,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    project = db.get_project(project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    transcript = db.get_transcript(project_id)
+    latest_job = db.get_latest_job_for_project(project_id)
+    detail = ProjectDetailResponse(
+        project=project,
+        clips=db.list_clips(project_id),
+        transcript=transcript,
+        caption_cues=db.list_caption_cues(project_id),
+        latest_job=latest_job,
+        ai_proposals=db.list_ai_proposals(project_id),
+        assets=db.list_project_assets(project_id),
+        asset_placements=db.list_asset_placements(project_id),
+    )
+    return TimelineRestoreResponse(
+        detail=detail,
+        skipped_asset_placements=[
+            SkippedAssetPlacement(**item) for item in skipped
+        ],
     )
 
 

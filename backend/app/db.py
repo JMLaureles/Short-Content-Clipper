@@ -999,6 +999,233 @@ def replace_caption_cues(project_id: str, cues: list[CaptionCue]) -> list[Captio
     return list_caption_cues(project_id)
 
 
+def restore_project_timeline(
+    project_id: str,
+    clips: list[ClipModel],
+    caption_cues: list[CaptionCue],
+    placements: list[AssetPlacementModel],
+) -> tuple[list[ClipModel], list[CaptionCue], list[AssetPlacementModel], list[dict[str, str]]]:
+    now = utc_now_iso()
+    skipped: list[dict[str, str]] = []
+
+    with _lock:
+        with _connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            project_row = conn.execute(
+                "SELECT duration FROM projects WHERE id = ?", (project_id,)
+            ).fetchone()
+            if project_row is None:
+                conn.rollback()
+                raise LookupError("Project not found.")
+            duration = float(project_row["duration"])
+
+            clip_ids = [clip.id for clip in clips]
+            if len(clip_ids) != len(set(clip_ids)):
+                conn.rollback()
+                raise ValueError("Clip IDs must be unique.")
+            if any(
+                clip.project_id != project_id
+                or clip.start_time < 0
+                or clip.end_time <= clip.start_time
+                or clip.end_time > duration
+                or any(segment.start < 0 or segment.end <= segment.start or segment.end > duration for segment in clip.segments)
+                for clip in clips
+            ):
+                conn.rollback()
+                raise ValueError("Clips must belong to this project and fit its duration.")
+
+            cue_ids = [cue.id for cue in caption_cues if cue.id is not None]
+            if len(cue_ids) != len(set(cue_ids)):
+                conn.rollback()
+                raise ValueError("Caption cue IDs must be unique.")
+            if any(
+                cue.start < 0
+                or cue.end <= cue.start
+                or cue.end > duration
+                for cue in caption_cues
+            ):
+                conn.rollback()
+                raise ValueError("Caption cues must fit within the source duration.")
+
+            kept_placements: list[AssetPlacementModel] = []
+            for placement in placements:
+                if placement.project_id != project_id:
+                    conn.rollback()
+                    raise ValueError("Placements must belong to this project.")
+                asset_row = conn.execute(
+                    "SELECT id, asset_type, filename FROM project_assets "
+                    "WHERE id = ? AND project_id = ?",
+                    (placement.asset_id, project_id),
+                ).fetchone()
+                if asset_row is None:
+                    skipped.append(
+                        {
+                            "id": placement.id,
+                            "asset_id": placement.asset_id,
+                            "filename": placement.filename,
+                        }
+                    )
+                    continue
+                if (
+                    placement.start_time < 0
+                    or placement.end_time <= placement.start_time
+                    or placement.end_time > duration
+                    or placement.canvas_x + placement.canvas_width > 1
+                    or placement.canvas_y + placement.canvas_height > 1
+                ):
+                    conn.rollback()
+                    raise ValueError("Placements must fit within the project and output canvas.")
+                kept_placements.append(placement)
+
+            placement_ids = [placement.id for placement in kept_placements]
+            if len(placement_ids) != len(set(placement_ids)):
+                conn.rollback()
+                raise ValueError("Placement IDs must be unique.")
+
+            for index, placement in enumerate(kept_placements):
+                for other in kept_placements[index + 1 :]:
+                    if (
+                        placement.track_id == other.track_id
+                        and placement.start_time < other.end_time
+                        and other.start_time < placement.end_time
+                    ):
+                        asset_type_row = conn.execute(
+                            "SELECT asset_type FROM project_assets WHERE id = ?",
+                            (placement.asset_id,),
+                        ).fetchone()
+                        other_type_row = conn.execute(
+                            "SELECT asset_type FROM project_assets WHERE id = ?",
+                            (other.asset_id,),
+                        ).fetchone()
+                        if (
+                            asset_type_row
+                            and other_type_row
+                            and asset_type_row["asset_type"] == other_type_row["asset_type"]
+                        ):
+                            conn.rollback()
+                            raise ValueError("Placements overlap another item on the same track.")
+
+            conn.execute("DELETE FROM clips WHERE project_id = ?", (project_id,))
+            for clip in clips:
+                conn.execute(
+                    """
+                    INSERT INTO clips (
+                        id, project_id, layer_index, title, hook_text, reason, score,
+                        segments_json, start_time, end_time, enabled, crop_mode, crop_x,
+                        caption_template_id, caption_overrides_json, hook_enabled,
+                        hook_duration, hook_track_id, hook_visible, hook_start_time, hook_end_time,
+                        hook_canvas_x, hook_canvas_y, hook_canvas_width, hook_canvas_height,
+                        hook_rotation, auto_trim_pauses, pause_threshold, export_path, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        clip.id,
+                        project_id,
+                        clip.layer_index,
+                        clip.title,
+                        clip.hook_text,
+                        clip.reason,
+                        clip.score,
+                        json.dumps([segment.model_dump() for segment in clip.segments]),
+                        clip.start_time,
+                        clip.end_time,
+                        1 if clip.enabled else 0,
+                        clip.crop_mode,
+                        clip.crop_x,
+                        clip.caption_template_id,
+                        json.dumps(clip.caption_overrides.model_dump()),
+                        1 if clip.hook_enabled else 0,
+                        clip.hook_duration,
+                        clip.hook_track_id,
+                        1 if clip.hook_visible else 0,
+                        clip.hook_start_time if clip.hook_start_time is not None else clip.start_time,
+                        clip.hook_end_time
+                        if clip.hook_end_time is not None
+                        else min(clip.end_time, clip.start_time + clip.hook_duration),
+                        clip.hook_canvas_x,
+                        clip.hook_canvas_y,
+                        clip.hook_canvas_width,
+                        clip.hook_canvas_height,
+                        clip.hook_rotation,
+                        1 if clip.auto_trim_pauses else 0,
+                        clip.pause_threshold,
+                        clip.export_path,
+                        now,
+                    ),
+                )
+
+            conn.execute("DELETE FROM caption_cues WHERE project_id = ?", (project_id,))
+            conn.execute(
+                "INSERT OR IGNORE INTO caption_tracks (project_id, initialized_at, next_cue_id) "
+                "VALUES (?, ?, ?)",
+                (project_id, now, 0),
+            )
+            next_cue_id = 0
+            for position, cue in enumerate(caption_cues):
+                cue_id = cue.id if cue.id is not None else 0
+                if cue.id is None:
+                    while conn.execute(
+                        "SELECT 1 FROM caption_cues WHERE project_id = ? AND cue_id = ?",
+                        (project_id, next_cue_id),
+                    ).fetchone():
+                        next_cue_id += 1
+                    cue_id = next_cue_id
+                    next_cue_id += 1
+                else:
+                    next_cue_id = max(next_cue_id, cue_id + 1)
+                conn.execute(
+                    """
+                    INSERT INTO caption_cues (
+                        project_id, cue_id, position, start_time, end_time, text, visible, track_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (project_id, cue_id, position, cue.start, cue.end, cue.text.strip(), 1, 0),
+                )
+            conn.execute(
+                "UPDATE caption_tracks SET next_cue_id = ? WHERE project_id = ?",
+                (
+                    max(next_cue_id, max((cue.id or 0 for cue in caption_cues), default=0) + 1),
+                    project_id,
+                ),
+            )
+
+            conn.execute("DELETE FROM asset_placements WHERE project_id = ?", (project_id,))
+            for placement in kept_placements:
+                conn.execute(
+                    """
+                    INSERT INTO asset_placements (
+                        id, project_id, asset_id, start_time, end_time, asset_start_time,
+                        volume, canvas_x, canvas_y, canvas_width, canvas_height, opacity,
+                        enabled, track_id, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        placement.id,
+                        project_id,
+                        placement.asset_id,
+                        placement.start_time,
+                        placement.end_time,
+                        placement.asset_start_time,
+                        placement.volume,
+                        placement.canvas_x,
+                        placement.canvas_y,
+                        placement.canvas_width,
+                        placement.canvas_height,
+                        placement.opacity,
+                        1 if placement.enabled else 0,
+                        placement.track_id,
+                        placement.created_at or now,
+                        now,
+                    ),
+                )
+            conn.commit()
+
+    restored_clips = list_clips(project_id)
+    restored_cues = list_caption_cues(project_id)
+    restored_placements = list_asset_placements(project_id)
+    return restored_clips, restored_cues, restored_placements, skipped
+
+
 def _replace_project_clips(
     conn: sqlite3.Connection,
     project_id: str,

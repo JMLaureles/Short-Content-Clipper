@@ -275,83 +275,18 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
     async (snapshot: EditorSnapshot) => {
       const current = dataRef.current;
       if (!current) throw new Error("Project data is unavailable.");
-
-      await api.updateCaptionCues(projectId, snapshot.caption_cues);
-      const targetPlacementIds = new Set(snapshot.asset_placements.map((placement) => placement.id));
-      for (const placement of current.asset_placements) {
-        if (!targetPlacementIds.has(placement.id)) {
-          await serializeByKey(
-            placementSaveQueuesRef.current,
-            placement.id,
-            () => api.deleteAssetPlacement(projectId, placement.id)
-          );
-        }
+      const response = await api.restoreTimeline(projectId, {
+        clips: snapshot.clips,
+        caption_cues: snapshot.caption_cues,
+        placements: snapshot.asset_placements,
+      });
+      const restored = response.detail;
+      if (response.skipped_asset_placements.length > 0) {
+        const names = response.skipped_asset_placements
+          .map((placement) => placement.filename)
+          .join(", ");
+        setAssetMessage(`Restored timeline; skipped placements whose assets are missing: ${names}`);
       }
-      const currentPlacementIds = new Set(current.asset_placements.map((placement) => placement.id));
-      for (const placement of snapshot.asset_placements) {
-        if (currentPlacementIds.has(placement.id)) {
-          await serializeByKey(
-            placementSaveQueuesRef.current,
-            placement.id,
-            () => api.updateAssetPlacement(projectId, placement.id, {
-              start_time: placement.start_time,
-              end_time: placement.end_time,
-              asset_start_time: placement.asset_start_time,
-              volume: placement.volume,
-              canvas_x: placement.canvas_x,
-              canvas_y: placement.canvas_y,
-              canvas_width: placement.canvas_width,
-              canvas_height: placement.canvas_height,
-              opacity: placement.opacity,
-              enabled: placement.enabled,
-              track_id: placement.track_id ?? 0,
-            })
-          );
-        } else {
-          const restoredPlacement = await api.createAssetPlacement(projectId, {
-            asset_id: placement.asset_id,
-            start_time: placement.start_time,
-            end_time: placement.end_time,
-            asset_start_time: placement.asset_start_time,
-            volume: placement.volume,
-            canvas_x: placement.canvas_x,
-            canvas_y: placement.canvas_y,
-            canvas_width: placement.canvas_width,
-            canvas_height: placement.canvas_height,
-            opacity: placement.opacity,
-            track_id: 0,
-          });
-          if (!placement.enabled) {
-            await api.updateAssetPlacement(projectId, restoredPlacement.id, { enabled: false });
-          }
-        }
-      }
-      const targetIds = new Set(snapshot.clips.map((clip) => clip.id));
-      for (const clip of current.clips) {
-        if (!targetIds.has(clip.id)) await api.deleteClip(clip.id);
-      }
-
-      const currentIds = new Set(current.clips.map((clip) => clip.id));
-      for (const clip of snapshot.clips) {
-        if (!currentIds.has(clip.id)) {
-          await api.createClip(projectId, {
-            id: clip.id,
-            layer_index: clip.layer_index,
-            title: clip.title,
-            start_time: clip.start_time,
-            end_time: clip.end_time,
-            hook_text: clip.hook_text,
-            caption_template_id: clip.caption_template_id,
-          });
-        }
-        await serializeByKey(
-          clipSaveQueuesRef.current,
-          clip.id,
-          () => api.updateClip(clip.id, clipUpdatePayload(clip))
-        );
-      }
-
-      const restored = await api.getProject(projectId);
       dataRef.current = restored;
       setData(restored);
       setActiveClipId((currentId) =>

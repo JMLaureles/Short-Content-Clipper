@@ -37,6 +37,23 @@ export const api = {
   deleteProject: (id: string) =>
     request<{ deleted: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
 
+  restoreTimeline: (
+    projectId: string,
+    payload: {
+      clips: ClipModel[];
+      caption_cues: CaptionCue[];
+      placements: AssetPlacementModel[];
+    }
+  ) =>
+    request<{
+      detail: ProjectDetailResponse;
+      skipped_asset_placements: Array<{ id: string; asset_id: string; filename: string }>;
+    }>(`/api/projects/${projectId}/timeline/restore`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
   uploadProject: (params: {
     file: File;
     title?: string;

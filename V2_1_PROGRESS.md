@@ -25,9 +25,9 @@ Updated: 2027-01-02
 - D1 through D11: Not Started.
 
 ### D1 — IN PROGRESS
-
-- Planned steps:
-  1. Add failing backend tests for atomic timeline restore.
-  2. Add `POST /api/projects/{id}/timeline/restore` and one-transaction database implementation.
-  3. Replace the frontend restore call sequence.
-  4. Run unit, browser, build, backend, and diff validation.
+- **Status:** Done
+- Added `POST /api/projects/{id}/timeline/restore`.
+- Added one-SQLite-transaction restore that validates clips, caption cues, and placements before mutation, preserves IDs/tracks/enabled state, skips placements whose assets are missing, and reports them.
+- Replaced the frontend restore call sequence with the atomic endpoint.
+- Failing test first confirmed; implementation tests pass for rejection, missing assets, and swapped overlay times.
+- Validation: frontend unit tests 22 passed; frontend build passed; backend suite 49 passed; Playwright seeded timeline test 1 passed; `git diff --check` passed.

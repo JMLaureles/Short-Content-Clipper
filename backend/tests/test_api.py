@@ -8,6 +8,266 @@ from app.main import app
 from app.models import ClipModel, TranscriptData, WordToken
 
 
+def test_timeline_restore_endpoint_is_atomic_and_preserves_tracks_and_ids():
+    db.init_db()
+    pid = "timeline_restore_atomic"
+    db.create_project(
+        {
+            "id": pid,
+            "title": "Restore Test",
+            "source_type": "upload",
+            "video_path": None,
+            "duration": 30.0,
+            "prompt": "Test",
+        }
+    )
+    db.create_clip(
+        pid,
+        {
+            "id": "restore_clip_keep",
+            "title": "Original",
+            "start_time": 0.0,
+            "end_time": 10.0,
+        },
+    )
+    asset = db.create_project_asset(
+        {
+            "id": "restore_asset_keep",
+            "project_id": pid,
+            "asset_type": "image",
+            "filename": "keep.png",
+            "mime_type": "image/png",
+            "size_bytes": 10,
+            "duration": 0,
+            "width": 100,
+            "height": 100,
+            "path": "storage/assets/keep.png",
+        }
+    )
+    placement = db.create_asset_placement(
+        pid,
+        asset.id,
+        {
+            "start_time": 1.0,
+            "end_time": 4.0,
+            "track_id": 3,
+            "canvas_x": 0.1,
+            "canvas_y": 0.2,
+            "canvas_width": 0.3,
+            "canvas_height": 0.4,
+            "enabled": True,
+        },
+    )
+    try:
+        payload = {
+            "clips": [
+                {
+                    "id": "restore_clip_keep",
+                    "project_id": pid,
+                    "layer_index": 0,
+                    "title": "Changed",
+                    "start_time": 2.0,
+                    "end_time": 12.0,
+                    "segments": [{"start": 2.0, "end": 12.0}],
+                    "enabled": True,
+                    "caption_template_id": "hormozi_pop",
+                    "caption_overrides": {"word_texts": {}, "hidden_word_ids": []},
+                    "hook_enabled": True,
+                    "hook_duration": 3.0,
+                    "hook_track_id": 2,
+                    "hook_visible": False,
+                    "hook_start_time": 2.0,
+                    "hook_end_time": 5.0,
+                    "hook_canvas_x": 0.2,
+                    "hook_canvas_y": 0.3,
+                    "hook_canvas_width": 0.5,
+                    "hook_canvas_height": 0.2,
+                    "hook_rotation": 7.0,
+                }
+            ],
+            "caption_cues": [
+                {"id": 4, "start": 2.0, "end": 4.0, "text": "Restore me"},
+                {"id": 4, "start": 5.0, "end": 6.0, "text": "Duplicate"},
+            ],
+            "placements": [
+                {
+                    "id": placement.id,
+                    "project_id": pid,
+                    "asset_id": asset.id,
+                    "asset_type": "image",
+                    "filename": asset.filename,
+                    "asset_url": asset.asset_url,
+                    "start_time": 10.0,
+                    "end_time": 12.0,
+                    "asset_start_time": 2.0,
+                    "volume": 1.0,
+                    "canvas_x": 0.1,
+                    "canvas_y": 0.2,
+                    "canvas_width": 0.3,
+                    "canvas_height": 0.4,
+                    "opacity": 1.0,
+                    "enabled": False,
+                    "track_id": 7,
+                }
+            ],
+        }
+        rejected = client.post(f"/api/projects/{pid}/timeline/restore", json=payload)
+        assert rejected.status_code == 422
+        assert db.list_clips(pid)[0].title == "Original"
+        assert db.list_asset_placements(pid)[0].track_id == 3
+
+        payload["caption_cues"] = [
+            {"id": 4, "start": 2.0, "end": 4.0, "text": "Restore me"}
+        ]
+        restored = client.post(f"/api/projects/{pid}/timeline/restore", json=payload)
+        assert restored.status_code == 200
+        restored_clip = db.list_clips(pid)[0]
+        assert restored_clip.id == "restore_clip_keep"
+        assert restored_clip.title == "Changed"
+        assert restored_clip.hook_track_id == 2
+        assert restored_clip.hook_visible is False
+        restored_placement = db.list_asset_placements(pid)[0]
+        assert restored_placement.id == placement.id
+        assert restored_placement.track_id == 7
+        assert restored_placement.enabled is False
+        assert restored_placement.asset_start_time == 2.0
+    finally:
+        db.delete_project(pid)
+
+
+def test_timeline_restore_accepts_swapped_overlay_times():
+    db.init_db()
+    pid = "timeline_restore_swapped_overlay"
+    db.create_project(
+        {
+            "id": pid,
+            "title": "Swapped Overlay Test",
+            "source_type": "upload",
+            "video_path": None,
+            "duration": 30.0,
+            "prompt": "Test",
+        }
+    )
+    asset_a = db.create_project_asset(
+        {
+            "id": "swapped_asset_a",
+            "project_id": pid,
+            "asset_type": "image",
+            "filename": "a.png",
+            "mime_type": "image/png",
+            "size_bytes": 10,
+            "path": "storage/assets/a.png",
+        }
+    )
+    asset_b = db.create_project_asset(
+        {
+            "id": "swapped_asset_b",
+            "project_id": pid,
+            "asset_type": "image",
+            "filename": "b.png",
+            "mime_type": "image/png",
+            "size_bytes": 10,
+            "path": "storage/assets/b.png",
+        }
+    )
+    placement_a = db.create_asset_placement(
+        pid,
+        asset_a.id,
+        {"start_time": 1.0, "end_time": 5.0, "track_id": 2},
+    )
+    placement_b = db.create_asset_placement(
+        pid,
+        asset_b.id,
+        {"start_time": 8.0, "end_time": 12.0, "track_id": 3},
+    )
+    try:
+        payload = {
+            "clips": [],
+            "caption_cues": [],
+            "placements": [
+                {
+                    **placement_a.model_dump(),
+                    "asset_type": "image",
+                    "filename": "a.png",
+                    "asset_url": placement_a.asset_url,
+                    "start_time": 8.0,
+                    "end_time": 12.0,
+                    "track_id": 3,
+                },
+                {
+                    **placement_b.model_dump(),
+                    "asset_type": "image",
+                    "filename": "b.png",
+                    "asset_url": placement_b.asset_url,
+                    "start_time": 1.0,
+                    "end_time": 5.0,
+                    "track_id": 2,
+                },
+            ],
+        }
+        result = client.post(f"/api/projects/{pid}/timeline/restore", json=payload)
+        assert result.status_code == 200
+        placements = {
+            placement.id: placement
+            for placement in db.list_asset_placements(pid)
+        }
+        assert placements[placement_a.id].start_time == 8.0
+        assert placements[placement_a.id].track_id == 3
+        assert placements[placement_b.id].start_time == 1.0
+        assert placements[placement_b.id].track_id == 2
+    finally:
+        db.delete_project(pid)
+
+
+def test_timeline_restore_skips_missing_asset_and_reports_it():
+    db.init_db()
+    pid = "timeline_restore_missing_asset"
+    db.create_project(
+        {
+            "id": pid,
+            "title": "Missing Asset Restore",
+            "source_type": "upload",
+            "video_path": None,
+            "duration": 20.0,
+            "prompt": "Test",
+        }
+    )
+    try:
+        payload = {
+            "clips": [],
+            "caption_cues": [],
+            "placements": [
+                {
+                    "id": "missing-placement",
+                    "project_id": pid,
+                    "asset_id": "missing-asset",
+                    "asset_type": "image",
+                    "filename": "gone.png",
+                    "asset_url": "/api/projects/x/assets/missing-asset/file",
+                    "start_time": 1.0,
+                    "end_time": 3.0,
+                    "asset_start_time": 0.0,
+                    "volume": 1.0,
+                    "canvas_x": 0.1,
+                    "canvas_y": 0.1,
+                    "canvas_width": 0.3,
+                    "canvas_height": 0.3,
+                    "opacity": 1.0,
+                    "enabled": True,
+                    "track_id": 5,
+                }
+            ],
+        }
+        result = client.post(f"/api/projects/{pid}/timeline/restore", json=payload)
+        assert result.status_code == 200
+        assert result.json()["skipped_asset_placements"] == [
+            {"id": "missing-placement", "asset_id": "missing-asset", "filename": "gone.png"}
+        ]
+        assert db.list_asset_placements(pid) == []
+    finally:
+        db.delete_project(pid)
+
+
 client = TestClient(app)
 
 

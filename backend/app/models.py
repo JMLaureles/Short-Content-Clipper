@@ -329,6 +329,23 @@ class CaptionCueTrackUpdateRequest(BaseModel):
         return self
 
 
+class TimelineRestoreRequest(BaseModel):
+    clips: list[ClipModel] = Field(default_factory=list)
+    caption_cues: list[CaptionCue] = Field(default_factory=list)
+    placements: list[AssetPlacementModel] = Field(default_factory=list)
+
+
+class SkippedAssetPlacement(BaseModel):
+    id: str
+    asset_id: str
+    filename: str
+
+
+class TimelineRestoreResponse(BaseModel):
+    detail: "ProjectDetailResponse"
+    skipped_asset_placements: list[SkippedAssetPlacement] = Field(default_factory=list)
+
+
 class YouTubeProjectRequest(BaseModel):
     url: str
     title: str | None = None
