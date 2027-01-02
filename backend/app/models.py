@@ -79,6 +79,7 @@ class ClipModel(BaseModel):
     start_time: float
     end_time: float
     enabled: bool = True
+    muted: bool = False
     crop_mode: Literal["crop", "blur"] = "crop"
     crop_x: float = Field(default=0.0, ge=-1.0, le=1.0)
     caption_template_id: str = "hormozi_pop"
@@ -236,6 +237,7 @@ class ClipUpdateRequest(BaseModel):
     end_time: float | None = Field(default=None, gt=0)
     segments: list[TimeSegment] | None = None
     enabled: bool | None = None
+    muted: bool | None = None
     crop_mode: Literal["crop", "blur"] | None = None
     crop_x: float | None = Field(default=None, ge=-1.0, le=1.0)
     caption_template_id: str | None = None

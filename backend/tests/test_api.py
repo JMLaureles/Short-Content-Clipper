@@ -70,6 +70,7 @@ def test_timeline_restore_endpoint_is_atomic_and_preserves_tracks_and_ids():
                     "end_time": 12.0,
                     "segments": [{"start": 2.0, "end": 12.0}],
                     "enabled": True,
+                    "muted": True,
                     "caption_template_id": "hormozi_pop",
                     "caption_overrides": {"word_texts": {}, "hidden_word_ids": []},
                     "hook_enabled": True,
@@ -124,6 +125,7 @@ def test_timeline_restore_endpoint_is_atomic_and_preserves_tracks_and_ids():
         restored_clip = db.list_clips(pid)[0]
         assert restored_clip.id == "restore_clip_keep"
         assert restored_clip.title == "Changed"
+        assert restored_clip.muted is True
         assert restored_clip.hook_track_id == 2
         assert restored_clip.hook_visible is False
         restored_placement = db.list_asset_placements(pid)[0]
@@ -358,6 +360,35 @@ def test_health_and_templates():
     assert len(tpl.json()) == 6
 
 
+def test_clip_mute_persists_and_defaults_false():
+    db.init_db()
+    pid = "clip_mute_test"
+    db.create_project(
+        {
+            "id": pid,
+            "title": "Mute Test",
+            "source_type": "upload",
+            "video_path": None,
+            "duration": 30.0,
+            "prompt": "Test",
+        }
+    )
+    clip = db.create_clip(
+        pid,
+        {"id": "mute_clip", "title": "Muted", "start_time": 2.0, "end_time": 12.0},
+    )
+    try:
+        assert clip.muted is False
+        response = client.patch(f"/api/clips/{clip.id}", json={"muted": True})
+        assert response.status_code == 200
+        assert response.json()["muted"] is True
+        reloaded = client.get(f"/api/projects/{pid}")
+        assert reloaded.status_code == 200
+        assert reloaded.json()["clips"][0]["muted"] is True
+    finally:
+        db.delete_project(pid)
+
+
 def test_clip_crud_flow():
     db.init_db()
     pid = "test_proj_crud"
@@ -440,6 +471,7 @@ def test_clip_split_api_preserves_edit_settings_and_rejects_unsupported_segments
             "caption_template_id": "neon_punch",
             "crop_mode": "blur",
             "crop_x": 0.4,
+            "muted": True,
         },
     )
     try:
@@ -452,6 +484,8 @@ def test_clip_split_api_preserves_edit_settings_and_rejects_unsupported_segments
         assert left["caption_template_id"] == right["caption_template_id"] == "neon_punch"
         assert left["hook_enabled"] is True
         assert right["hook_enabled"] is False
+        assert left["muted"] is True
+        assert right["muted"] is True
         assert right["hook_text"] == ""
 
         invalid = client.post(f"/api/clips/{original.id}/split", json={"split_time": 2.1})

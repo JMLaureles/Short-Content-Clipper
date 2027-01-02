@@ -19,6 +19,7 @@ export interface CaptionCue {
   start: number;
   end: number;
   text: string;
+  track_id?: number;
 }
 
 export interface TranscriptSegment {
@@ -64,6 +65,7 @@ export interface ClipModel {
   start_time: number;
   end_time: number;
   enabled: boolean;
+  muted: boolean;
   crop_mode: CropMode;
   crop_x: number;
   caption_template_id: string;

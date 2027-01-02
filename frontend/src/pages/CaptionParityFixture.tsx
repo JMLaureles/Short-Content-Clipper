@@ -30,6 +30,7 @@ const clip: ClipModel = {
   start_time: 0,
   end_time: 3,
   enabled: true,
+  muted: false,
   crop_mode: "crop",
   crop_x: 0,
   caption_template_id: templateId,

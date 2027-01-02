@@ -72,6 +72,17 @@ interface EditorContextMenu {
   selectionIds: string[];
 }
 
+const CONTEXT_MENU_ACTIONS = {
+  clip: ["split", "mute", "trim-to-playhead", "copy", "cut", "paste", "duplicate", "delete"],
+  caption: ["edit-caption", "split-caption", "merge-caption", "copy", "cut", "paste", "duplicate", "delete"],
+  placement: ["fit-canvas", "bring-forward", "send-backward", "copy", "cut", "paste", "duplicate", "delete"],
+  hook: ["edit-hook", "copy", "cut", "paste", "duplicate", "delete"],
+  empty: ["paste", "select-all"],
+} as const;
+
+const hasContextAction = (type: keyof typeof CONTEXT_MENU_ACTIONS, action: string) =>
+  CONTEXT_MENU_ACTIONS[type].some((candidate) => candidate === action);
+
 function snapshotEditor(data: ProjectDetailResponse): EditorSnapshot {
   return {
     clips: data.clips.map((clip) => ({
@@ -1412,6 +1423,20 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
       placement.id === id && placement.asset_type !== "audio"
     )
   );
+  const contextCaption = data.caption_cues.find((cue) => cue.id === contextParts.captions[0]);
+  const captionNextCue = (id: number | undefined) => {
+    if (id === undefined) return undefined;
+    const cue = data.caption_cues.find((item) => item.id === id);
+    if (!cue) return undefined;
+    return data.caption_cues
+      .filter((item) => item.track_id === cue.track_id && item.start >= cue.start)
+      .sort((a, b) => a.start - b.start)
+      .find((item) => item.id !== cue.id);
+  };
+  const canSplitCaption = (id: number | undefined) => {
+    const cue = data.caption_cues.find((item) => item.id === id);
+    return Boolean(cue && currentTime > cue.start + 0.05 && currentTime < cue.end - 0.05 && cue.text.trim().split(/\s+/).length > 1);
+  };
   const runContextCommand = (command: string) => {
     const ids = contextMenu?.selectionIds ?? [];
     setContextMenu(null);
@@ -1438,6 +1463,34 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
           120
         );
       }
+    } else if (command === "mute") {
+      const clip = data.clips.find((item) => item.id === contextParts.clips[0]);
+      if (clip) commitClipPatch(clip.id, { muted: !clip.muted }, 60);
+    } else if (command === "split-caption" && contextCaption && canSplitCaption(contextCaption.id ?? undefined)) {
+      const words = contextCaption.text.trim().split(/\s+/);
+      const ratio = (currentTime - contextCaption.start) / (contextCaption.end - contextCaption.start);
+      const splitIndex = Math.max(1, Math.min(words.length - 1, Math.round(words.length * ratio)));
+      const cues = data.caption_cues.filter((cue) => cue.id !== contextCaption.id);
+      cues.push(
+        { ...contextCaption, id: null, end: currentTime, text: words.slice(0, splitIndex).join(" ") },
+        { ...contextCaption, id: null, start: currentTime, text: words.slice(splitIndex).join(" ") }
+      );
+      void commitEditorCommand("Split caption", async () => {
+        const saved = await api.updateCaptionCues(projectId, cues);
+        setData((prev) => prev ? { ...prev, caption_cues: saved } : prev);
+        return saved.map((cue) => `caption:${cue.id}`);
+      });
+    } else if (command === "merge-caption" && contextCaption) {
+      const next = captionNextCue(contextCaption.id ?? undefined);
+      if (!next) return;
+      const cues = data.caption_cues
+        .filter((cue) => cue.id !== next.id)
+        .map((cue) => cue.id === contextCaption.id ? { ...cue, end: next.end, text: `${cue.text.trim()} ${next.text.trim()}` } : cue);
+      void commitEditorCommand("Merge captions", async () => {
+        const saved = await api.updateCaptionCues(projectId, cues);
+        setData((prev) => prev ? { ...prev, caption_cues: saved } : prev);
+        return [`caption:${contextCaption.id}`, `caption:${next.id}`];
+      });
     } else if (command === "bring-forward" || command === "send-backward") {
       const placements = data.asset_placements.filter(
         (placement) => contextParts.placements.includes(placement.id)
@@ -1735,9 +1788,12 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
               assetPlacements={data.asset_placements}
               currentTime={currentTime}
               isPlaying={isPlaying}
-              muted={muted}
+              muted={muted || Boolean(activeClip?.muted)}
               onTogglePlay={handleTogglePlay}
-              onToggleMute={() => setMuted((m) => !m)}
+              onToggleMute={() => {
+                if (activeClip?.muted) commitClipPatch(activeClip.id, { muted: false }, 60);
+                else setMuted((m) => !m);
+              }}
               onRestartClip={() => {
                 if (activeClip) seekTo(activeClip.start_time);
               }}
@@ -1938,23 +1994,28 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
           >
             {contextHasSelection && (
               <>
-                {contextParts.clips.length > 0 && (
+                {contextParts.clips.length > 0 && hasContextAction("clip", "split") && (
                   <>
                     <button role="menuitem" disabled={!canSplitAtPlayhead} onClick={() => runContextCommand("split")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40">Split at playhead</button>
+                    <button role="menuitem" onClick={() => runContextCommand("mute")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">{data.clips.find((clip) => clip.id === contextParts.clips[0])?.muted ? "Unmute clip" : "Mute clip"}</button>
                     <button role="menuitem" onClick={() => runContextCommand("trim-to-playhead")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Trim to playhead</button>
                   </>
                 )}
-                {contextParts.captions.length > 0 && (
-                  <button role="menuitem" onClick={() => { setRightTab("captions"); setContextMenu(null); }} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Edit caption</button>
+                {contextParts.captions.length > 0 && hasContextAction("caption", "edit-caption") && (
+                  <>
+                    <button role="menuitem" onClick={() => { setRightTab("captions"); setContextMenu(null); }} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Edit caption</button>
+                    <button role="menuitem" disabled={!canSplitCaption(contextParts.captions[0])} onClick={() => runContextCommand("split-caption")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40">Split caption</button>
+                    <button role="menuitem" disabled={!captionNextCue(contextParts.captions[0])} onClick={() => runContextCommand("merge-caption")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40">Merge with next caption</button>
+                  </>
                 )}
-                {contextParts.hooks.length > 0 && (
+                {contextParts.hooks.length > 0 && hasContextAction("hook", "edit-hook") && (
                   <button role="menuitem" onClick={() => { setRightTab("style"); setContextMenu(null); }} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Edit hook text</button>
                 )}
                 <button role="menuitem" onClick={() => runContextCommand("cut")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Cut</button>
                 <button role="menuitem" onClick={() => runContextCommand("copy")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Copy</button>
                 <button role="menuitem" disabled={!canPaste} onClick={() => runContextCommand("paste")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40">Paste at playhead</button>
                 <button role="menuitem" onClick={() => runContextCommand("duplicate")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Duplicate</button>
-                {contextHasVisualPlacement && (
+                {contextHasVisualPlacement && hasContextAction("placement", "fit-canvas") && (
                   <>
                     <button role="menuitem" onClick={() => runContextCommand("fit-canvas")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Fit visual assets to canvas</button>
                     <button role="menuitem" onClick={() => runContextCommand("bring-forward")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Bring forward</button>

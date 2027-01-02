@@ -123,6 +123,7 @@ def init_db() -> None:
                     start_time REAL NOT NULL,
                     end_time REAL NOT NULL,
                     enabled INTEGER NOT NULL DEFAULT 1,
+                    muted INTEGER NOT NULL DEFAULT 0,
                     crop_mode TEXT NOT NULL DEFAULT 'crop',
                     crop_x REAL NOT NULL DEFAULT 0.0,
                     caption_template_id TEXT NOT NULL DEFAULT 'hormozi_pop',
@@ -248,6 +249,7 @@ def init_db() -> None:
             _ensure_column(conn, "clips", "hook_canvas_width", "REAL NOT NULL DEFAULT 0.8")
             _ensure_column(conn, "clips", "hook_canvas_height", "REAL NOT NULL DEFAULT 0.12")
             _ensure_column(conn, "clips", "hook_rotation", "REAL NOT NULL DEFAULT 0")
+            _ensure_column(conn, "clips", "muted", "INTEGER NOT NULL DEFAULT 0")
             conn.execute(
                 """
                 UPDATE projects
@@ -334,6 +336,7 @@ def _row_to_clip(row: sqlite3.Row) -> ClipModel:
         start_time=float(row["start_time"]),
         end_time=float(row["end_time"]),
         enabled=bool(row["enabled"]),
+        muted=bool(row["muted"]) if "muted" in row.keys() else False,
         crop_mode=row["crop_mode"] if row["crop_mode"] in ("crop", "blur") else "crop",
         crop_x=float(row["crop_x"]),
         caption_template_id=row["caption_template_id"] or "hormozi_pop",
@@ -1129,12 +1132,12 @@ def restore_project_timeline(
                     """
                     INSERT INTO clips (
                         id, project_id, layer_index, title, hook_text, reason, score,
-                        segments_json, start_time, end_time, enabled, crop_mode, crop_x,
+                        segments_json, start_time, end_time, enabled, muted, crop_mode, crop_x,
                         caption_template_id, caption_overrides_json, hook_enabled,
                         hook_duration, hook_track_id, hook_visible, hook_start_time, hook_end_time,
                         hook_canvas_x, hook_canvas_y, hook_canvas_width, hook_canvas_height,
                         hook_rotation, auto_trim_pauses, pause_threshold, export_path, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         clip.id,
@@ -1148,6 +1151,7 @@ def restore_project_timeline(
                         clip.start_time,
                         clip.end_time,
                         1 if clip.enabled else 0,
+                        1 if clip.muted else 0,
                         clip.crop_mode,
                         clip.crop_x,
                         clip.caption_template_id,
@@ -1258,12 +1262,12 @@ def _replace_project_clips(
             """
             INSERT INTO clips (
                 id, project_id, layer_index, title, hook_text, reason, score,
-                segments_json, start_time, end_time, enabled, crop_mode, crop_x,
+                segments_json, start_time, end_time, enabled, muted, crop_mode, crop_x,
                 caption_template_id, caption_overrides_json, hook_enabled,
                 hook_duration, hook_track_id, hook_visible, hook_start_time, hook_end_time,
                 hook_canvas_x, hook_canvas_y, hook_canvas_width, hook_canvas_height,
                 hook_rotation, auto_trim_pauses, pause_threshold, export_path, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 c["id"],
@@ -1277,6 +1281,7 @@ def _replace_project_clips(
                 float(c["start_time"]),
                 float(c["end_time"]),
                 1 if c.get("enabled", True) else 0,
+                1 if c.get("muted", False) else 0,
                 c.get("crop_mode", "crop"),
                 float(c.get("crop_x", 0.0)),
                 c.get("caption_template_id", "hormozi_pop"),
@@ -1613,12 +1618,12 @@ def create_clip(project_id: str, data: dict[str, Any]) -> ClipModel:
                 """
                 INSERT INTO clips (
                     id, project_id, layer_index, title, hook_text, reason, score,
-                    segments_json, start_time, end_time, enabled, crop_mode, crop_x,
+                    segments_json, start_time, end_time, enabled, muted, crop_mode, crop_x,
                     caption_template_id, caption_overrides_json, hook_enabled,
                     hook_duration, hook_track_id, hook_visible, hook_start_time, hook_end_time,
                     hook_canvas_x, hook_canvas_y, hook_canvas_width, hook_canvas_height,
                     hook_rotation, auto_trim_pauses, pause_threshold, export_path, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     data["id"],
@@ -1632,6 +1637,7 @@ def create_clip(project_id: str, data: dict[str, Any]) -> ClipModel:
                     float(data["start_time"]),
                     float(data["end_time"]),
                     1,
+                    1 if data.get("muted", False) else 0,
                     data.get("crop_mode", "crop"),
                     float(data.get("crop_x", 0.0)),
                     data.get("caption_template_id", "hormozi_pop"),
@@ -1697,10 +1703,10 @@ def split_clip(project_id: str, clip_id: str, split_time: float) -> tuple[ClipMo
                 """
                 INSERT INTO clips (
                     id, project_id, layer_index, title, hook_text, reason, score,
-                    segments_json, start_time, end_time, enabled, crop_mode, crop_x,
+                    segments_json, start_time, end_time, enabled, muted, crop_mode, crop_x,
                     caption_template_id, caption_overrides_json, hook_enabled,
                     hook_duration, auto_trim_pauses, pause_threshold, export_path, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
                 """,
                 (
                     right_id,
@@ -1714,6 +1720,7 @@ def split_clip(project_id: str, clip_id: str, split_time: float) -> tuple[ClipMo
                     split_time,
                     segment.end,
                     1 if clip.enabled else 0,
+                    1 if clip.muted else 0,
                     clip.crop_mode,
                     clip.crop_x,
                     clip.caption_template_id,

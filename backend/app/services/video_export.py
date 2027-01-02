@@ -65,7 +65,7 @@ def _build_asset_export_command(
         if source_has_audio:
             filters.append(
                 f"[0:a]atrim=start={segment.start:.3f}:end={segment.end:.3f},"
-                f"asetpts=PTS-STARTPTS[a{index}]"
+                f"asetpts=PTS-STARTPTS,volume={'0' if clip.muted else '1'}[a{index}]"
             )
             audio_segments.append(f"[a{index}]")
 
@@ -266,6 +266,7 @@ def export_clip_mp4(
         )
     elif len(effective_segments) == 1:
         seg = effective_segments[0]
+        audio_filter = ",volume=0" if clip.muted else ""
         filter_complex = f"[0:v]{reframe_expr},ass='{escaped_ass}'[vout]"
         cmd = [
             ffmpeg,
@@ -280,8 +281,7 @@ def export_clip_mp4(
             filter_complex,
             "-map",
             "[vout]",
-            "-map",
-            "0:a?",
+            *(["-map", "0:a?", "-af", audio_filter[1:]] if clip.muted else ["-map", "0:a?"]),
             "-c:v",
             "libx264",
             "-preset",
@@ -310,7 +310,7 @@ def export_clip_mp4(
                 f"[0:v]trim=start={seg.start:.3f}:end={seg.end:.3f},setpts=PTS-STARTPTS[v{idx}]"
             )
             parts.append(
-                f"[0:a]atrim=start={seg.start:.3f}:end={seg.end:.3f},asetpts=PTS-STARTPTS[a{idx}]"
+                f"[0:a]atrim=start={seg.start:.3f}:end={seg.end:.3f},asetpts=PTS-STARTPTS,volume={'0' if clip.muted else '1'}[a{idx}]"
             )
             concat_inputs.append(f"[v{idx}][a{idx}]")
 
