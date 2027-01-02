@@ -73,3 +73,31 @@ db.create_clip(
         "hook_text": "Seed Hook",
     },
 )
+asset = db.create_project_asset(
+    {
+        "id": "e2e-footage",
+        "project_id": project_id,
+        "asset_type": "footage",
+        "filename": "e2e-seed.mp4",
+        "mime_type": "video/mp4",
+        "size_bytes": video_path.stat().st_size,
+        "duration": 10.0,
+        "width": 360,
+        "height": 640,
+        "path": str(video_path),
+    }
+)
+db.create_asset_placement(
+    project_id,
+    asset.id,
+    {
+        "start_time": 1.0,
+        "end_time": 4.0,
+        "track_id": 0,
+        "canvas_x": 0.35,
+        "canvas_y": 0.35,
+        "canvas_width": 0.3,
+        "canvas_height": 0.3,
+        "enabled": True,
+    },
+)

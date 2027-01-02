@@ -205,6 +205,7 @@ def init_db() -> None:
                     opacity REAL NOT NULL DEFAULT 1,
                     enabled INTEGER NOT NULL DEFAULT 1,
                     track_id INTEGER NOT NULL DEFAULT 0,
+                    z_index INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
@@ -229,6 +230,7 @@ def init_db() -> None:
             _ensure_column(conn, "jobs", "cancel_requested", "INTEGER NOT NULL DEFAULT 0")
             _ensure_column(conn, "jobs", "force_retranscribe", "INTEGER NOT NULL DEFAULT 0")
             _ensure_column(conn, "asset_placements", "track_id", "INTEGER NOT NULL DEFAULT 0")
+            _ensure_column(conn, "asset_placements", "z_index", "INTEGER NOT NULL DEFAULT 0")
             _ensure_column(conn, "caption_cues", "visible", "INTEGER NOT NULL DEFAULT 1")
             _ensure_column(conn, "caption_cues", "track_id", "INTEGER NOT NULL DEFAULT 0")
             _ensure_column(conn, "clips", "hook_track_id", "INTEGER NOT NULL DEFAULT 0")
@@ -422,6 +424,7 @@ def _row_to_asset_placement(row: sqlite3.Row) -> AssetPlacementModel:
         opacity=float(row["opacity"]),
         enabled=bool(row["enabled"]),
         track_id=int(row["track_id"] or 0),
+        z_index=int(row["z_index"] or 0),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )
@@ -677,8 +680,8 @@ def create_asset_placement(
                 INSERT INTO asset_placements (
                     id, project_id, asset_id, start_time, end_time, asset_start_time,
                     volume, canvas_x, canvas_y, canvas_width, canvas_height, opacity,
-                    enabled, track_id, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+                    enabled, track_id, z_index, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
                 """,
                 (
                     placement_id,
@@ -694,6 +697,7 @@ def create_asset_placement(
                     data.get("canvas_height", 0.3),
                     data.get("opacity", 1.0),
                     track_id,
+                    int(data.get("z_index", 0)),
                     now,
                     now,
                 ),
@@ -720,6 +724,7 @@ def update_asset_placement(
         "opacity",
         "enabled",
         "track_id",
+        "z_index",
     }
     mapped = {key: value for key, value in fields.items() if key in allowed}
     if not mapped:
@@ -1196,8 +1201,8 @@ def restore_project_timeline(
                     INSERT INTO asset_placements (
                         id, project_id, asset_id, start_time, end_time, asset_start_time,
                         volume, canvas_x, canvas_y, canvas_width, canvas_height, opacity,
-                        enabled, track_id, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        enabled, track_id, z_index, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         placement.id,
@@ -1214,6 +1219,7 @@ def restore_project_timeline(
                         placement.opacity,
                         1 if placement.enabled else 0,
                         placement.track_id,
+                        placement.z_index,
                         placement.created_at or now,
                         now,
                     ),

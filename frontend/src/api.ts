@@ -218,7 +218,7 @@ export const api = {
   updateAssetPlacement: (
     projectId: string,
     placementId: string,
-    payload: Partial<Pick<AssetPlacementModel, "start_time" | "end_time" | "asset_start_time" | "volume" | "canvas_x" | "canvas_y" | "canvas_width" | "canvas_height" | "opacity" | "enabled" | "track_id">>
+    payload: Partial<Pick<AssetPlacementModel, "start_time" | "end_time" | "asset_start_time" | "volume" | "canvas_x" | "canvas_y" | "canvas_width" | "canvas_height" | "opacity" | "enabled" | "track_id" | "z_index">>
   ) =>
     request<AssetPlacementModel>(
       `/api/projects/${projectId}/asset-placements/${placementId}`,

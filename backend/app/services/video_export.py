@@ -96,7 +96,10 @@ def _build_asset_export_command(
     audio_labels: list[str] = []
     next_input_index = 1
 
-    for placement, asset in placements:
+    for placement, asset in sorted(
+        placements,
+        key=lambda item: item[0].z_index,
+    ):
         if not placement.enabled:
             continue
         input_index = next_input_index

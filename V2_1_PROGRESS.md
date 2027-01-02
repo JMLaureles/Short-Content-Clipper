@@ -66,3 +66,28 @@ Updated: 2027-01-02
 - Editor shortcuts are disabled while output/export modals are open.
 - Split and Cut now use distinct toolbar icons.
 - Validation: frontend unit tests 26 passed; frontend build passed; backend suite 49 passed; Playwright 3 passed; `git diff --check` passed.
+
+### D7 — Done
+
+- Placement bars support timeline move and left/right trim, update one placement API request at pointer-up, and surface overlap/API errors.
+- Browser drag test passed for the seeded footage placement.
+
+### D8 — Implemented, needs manual check
+
+- Added object-type-aware context actions for clip split/trim, caption edit, hook edit, placement fit/layer order, copy/cut/paste/duplicate/delete.
+- Clip mute and caption merge/split menus remain not implemented; the existing caption editing tab is the supported path.
+
+### D9 — Done
+
+- Added persisted placement `z_index`, migration column, API/update/restore support, and preview/export ascending z-index sorting.
+- Backend z-index persistence test passes.
+
+### D10 — Done
+
+- Seeded browser footage asset is visible in the Asset tab with filename and footage metadata.
+
+### D11 — Implemented, needs manual check
+
+- Automated browser suite passes 5 tests covering timeline opening, no-op clip click, duplicate, placement drag, and asset metadata.
+- Reload persistence, every shortcut/menu, and forced API-failure matrix still require broader manual or Playwright coverage.
+- Validation: frontend unit 26 passed; frontend build passed; backend 50 passed; Playwright 5 passed; `git diff --check` passed.

@@ -403,7 +403,7 @@ export function VideoPreview916({
       placement.enabled &&
       currentTime >= placement.start_time &&
       currentTime <= placement.end_time
-  );
+  ).sort((left, right) => (left.z_index ?? 0) - (right.z_index ?? 0));
 
   // object-position maps crop_x [-1, +1] -> [0%, 100%]
   const objectPosX = `${((clip?.crop_x ?? 0) + 1) * 50}%`;

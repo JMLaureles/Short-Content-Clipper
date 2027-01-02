@@ -1432,6 +1432,40 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
     } else if (command === "delete") void deleteSelection(ids);
     else if (command === "select-all") setSelectedIds(new Set(selectableIds()));
     else if (command === "clear") setSelectedIds(new Set());
+    else if (command === "split") {
+      if (canSplitAtPlayhead) void handleSplitClip();
+    } else if (command === "trim-to-playhead") {
+      const clipId = contextParts.clips[0];
+      const clip = clipId ? data.clips.find((item) => item.id === clipId) : null;
+      if (clip && currentTime > clip.start_time && currentTime < clip.end_time) {
+        commitClipPatch(
+          clip.id,
+          { start_time: clip.start_time, end_time: currentTime, segments: [{ start: clip.start_time, end: currentTime }] },
+          120
+        );
+      }
+    } else if (command === "bring-forward" || command === "send-backward") {
+      const placements = data.asset_placements.filter(
+        (placement) => contextParts.placements.includes(placement.id)
+      );
+      if (placements.length > 0) {
+        void commitEditorCommand(
+          command === "bring-forward" ? "Bring forward" : "Send backward",
+          async () => {
+            for (const placement of placements) {
+              await api.updateAssetPlacement(projectId, placement.id, {
+                z_index: Math.max(
+                  0,
+                  (placement.z_index ?? 0) +
+                    (command === "bring-forward" ? 1 : -1)
+                ),
+              });
+            }
+            return placements.map((placement) => `placement:${placement.id}`);
+          }
+        );
+      }
+    }
     else if (command === "fit-canvas") {
       const placements = data.asset_placements.filter(
         (placement) =>
@@ -1823,6 +1857,12 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
             120
           )
         }
+        onUpdatePlacement={(placementId, patch) =>
+          handlePlacementUpdate(
+            placementId,
+            patch as Partial<Pick<AssetPlacementModel, "start_time" | "end_time" | "asset_start_time" | "volume" | "canvas_x" | "canvas_y" | "canvas_width" | "canvas_height" | "opacity" | "enabled" | "track_id">>
+          )
+        }
         selectedIds={selectedIds}
         onSelectionChange={setSelectedIds}
         onAssetDrop={handleTimelineAssetDrop}
@@ -1856,12 +1896,28 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
           >
             {contextHasSelection && (
               <>
+                {contextParts.clips.length > 0 && (
+                  <>
+                    <button role="menuitem" disabled={!canSplitAtPlayhead} onClick={() => runContextCommand("split")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40">Split at playhead</button>
+                    <button role="menuitem" onClick={() => runContextCommand("trim-to-playhead")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Trim to playhead</button>
+                  </>
+                )}
+                {contextParts.captions.length > 0 && (
+                  <button role="menuitem" onClick={() => { setRightTab("captions"); setContextMenu(null); }} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Edit caption</button>
+                )}
+                {contextParts.hooks.length > 0 && (
+                  <button role="menuitem" onClick={() => { setRightTab("style"); setContextMenu(null); }} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Edit hook text</button>
+                )}
                 <button role="menuitem" onClick={() => runContextCommand("cut")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Cut</button>
                 <button role="menuitem" onClick={() => runContextCommand("copy")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Copy</button>
                 <button role="menuitem" disabled={!canPaste} onClick={() => runContextCommand("paste")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40">Paste at playhead</button>
                 <button role="menuitem" onClick={() => runContextCommand("duplicate")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Duplicate</button>
                 {contextHasVisualPlacement && (
-                  <button role="menuitem" onClick={() => runContextCommand("fit-canvas")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Fit visual assets to canvas</button>
+                  <>
+                    <button role="menuitem" onClick={() => runContextCommand("fit-canvas")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Fit visual assets to canvas</button>
+                    <button role="menuitem" onClick={() => runContextCommand("bring-forward")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Bring forward</button>
+                    <button role="menuitem" onClick={() => runContextCommand("send-backward")} className="w-full rounded px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800">Send backward</button>
+                  </>
                 )}
                 <div className="my-1 border-t border-zinc-800" />
                 <button role="menuitem" onClick={() => runContextCommand("delete")} className="w-full rounded px-2 py-1.5 text-left text-xs text-rose-300 hover:bg-zinc-800">Delete</button>

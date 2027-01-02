@@ -135,6 +135,7 @@ export interface AssetPlacementModel {
   opacity: number;
   enabled: boolean;
   track_id?: number;
+  z_index?: number;
   created_at: string;
   updated_at: string;
 }

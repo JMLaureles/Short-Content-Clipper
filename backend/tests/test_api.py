@@ -135,6 +135,49 @@ def test_timeline_restore_endpoint_is_atomic_and_preserves_tracks_and_ids():
         db.delete_project(pid)
 
 
+def test_asset_placement_z_index_persists_after_reload():
+    db.init_db()
+    pid = "placement_z_index"
+    db.create_project(
+        {
+            "id": pid,
+            "title": "Z index",
+            "source_type": "upload",
+            "video_path": None,
+            "duration": 20.0,
+            "prompt": "Test",
+        }
+    )
+    asset = db.create_project_asset(
+        {
+            "id": "z_asset",
+            "project_id": pid,
+            "asset_type": "image",
+            "filename": "z.png",
+            "mime_type": "image/png",
+            "size_bytes": 10,
+            "path": "storage/assets/z.png",
+        }
+    )
+    placement = db.create_asset_placement(
+        pid,
+        asset.id,
+        {"start_time": 1.0, "end_time": 4.0, "track_id": 0, "z_index": 2},
+    )
+    try:
+        updated = client.patch(
+            f"/api/projects/{pid}/asset-placements/{placement.id}",
+            json={"z_index": 5},
+        )
+        assert updated.status_code == 200
+        assert updated.json()["z_index"] == 5
+        detail = client.get(f"/api/projects/{pid}")
+        assert detail.status_code == 200
+        assert detail.json()["asset_placements"][0]["z_index"] == 5
+    finally:
+        db.delete_project(pid)
+
+
 def test_timeline_restore_accepts_swapped_overlay_times():
     db.init_db()
     pid = "timeline_restore_swapped_overlay"

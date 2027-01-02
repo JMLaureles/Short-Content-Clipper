@@ -26,6 +26,10 @@ interface Props {
   onToggleCaptions: () => void;
   onToggleClipEnabled: (clip: ClipModel) => void;
   onUpdateHook: (clipId: string, start: number, end: number) => void;
+  onUpdatePlacement: (
+    placementId: string,
+    patch: Partial<AssetPlacementModel>
+  ) => Promise<void>;
   selectedIds: Set<string>;
   onSelectionChange: (ids: Set<string>) => void;
   onAssetDrop: (assetId: string, time: number, trackId?: number) => void;
@@ -58,6 +62,7 @@ export function TimelineWorkArea({
   onToggleCaptions,
   onToggleClipEnabled,
   onUpdateHook,
+  onUpdatePlacement,
   selectedIds,
   onSelectionChange,
   onAssetDrop,
@@ -168,6 +173,91 @@ export function TimelineWorkArea({
 
   const toggleSelection = (id: string, addToSelection: boolean) => {
     onSelectionChange(selectionAfterClick(selectedIds, id, addToSelection));
+  };
+
+  const startPlacementDrag = (
+    event: React.PointerEvent,
+    placement: AssetPlacementModel,
+    mode: "move" | "start" | "end"
+  ) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    toggleSelection(`placement:${placement.id}`, event.shiftKey);
+
+    const originX = event.clientX;
+    const originStart = placement.start_time;
+    const originEnd = placement.end_time;
+    const originTrack = placement.track_id ?? 0;
+    let finalPatch: Partial<AssetPlacementModel> = {};
+    let lastClientX = originX;
+    let lastClientY = event.clientY;
+
+    const onMove = (moveEvent: PointerEvent) => {
+      lastClientX = moveEvent.clientX;
+      lastClientY = moveEvent.clientY;
+      const delta = ((moveEvent.clientX - originX) / timelineWidth) * safeDuration;
+      if (mode === "move") {
+        const duration = originEnd - originStart;
+        const nextStart = Math.max(
+          0,
+          Math.min(safeDuration - duration, originStart + delta)
+        );
+        finalPatch = {
+          start_time: Number(nextStart.toFixed(2)),
+          end_time: Number((nextStart + duration).toFixed(2)),
+        };
+      } else if (mode === "start") {
+        const nextStart = Math.max(
+          0,
+          Math.min(originEnd - 0.2, originStart + delta)
+        );
+        finalPatch = {
+          start_time: Number(nextStart.toFixed(2)),
+          asset_start_time: Math.max(
+            0,
+            placement.asset_start_time + (nextStart - originStart)
+          ),
+        };
+      } else {
+        const nextEnd = Math.max(
+          originStart + 0.2,
+          Math.min(safeDuration, originEnd + delta)
+        );
+        finalPatch = { end_time: Number(nextEnd.toFixed(2)) };
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      if (mode === "move") {
+        const pointed = document.elementFromPoint(lastClientX, lastClientY);
+        const lane = pointed?.closest<HTMLElement>("[data-asset-track-type]");
+        if (
+          lane &&
+          lane.dataset.assetTrackType === placement.asset_type &&
+          lane.dataset.assetTrackId
+        ) {
+          finalPatch.track_id = Number(lane.dataset.assetTrackId);
+        } else {
+          finalPatch.track_id = originTrack;
+        }
+      }
+      if (Object.keys(finalPatch).length === 0) return;
+      void onUpdatePlacement(placement.id, finalPatch).catch((error) => {
+        onInvalidAssetDrop(
+          error instanceof Error
+            ? error.message
+            : "Could not move or trim the placement."
+        );
+      });
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   };
 
   const startMarquee = (e: React.PointerEvent) => {
@@ -962,10 +1052,7 @@ export function TimelineWorkArea({
                         }
                         type="button"
                         onPointerDown={(event) =>
-                          {
-                            if (event.button !== 0) return;
-                            toggleSelection(`placement:${placement.id}`, event.shiftKey);
-                          }
+                          startPlacementDrag(event, placement, "move")
                         }
                         onClick={() => onSeek(placement.start_time)}
                         title={`${placement.filename} · ${formatTime(placement.start_time)}–${formatTime(placement.end_time)}`}
@@ -978,7 +1065,23 @@ export function TimelineWorkArea({
                           selectedIds.has(`placement:${placement.id}`) ? "ring-2 ring-emerald-200" : ""
                         }`}
                       >
+                        <span
+                          onPointerDown={(event) => {
+                            event.stopPropagation();
+                            startPlacementDrag(event, placement, "start");
+                          }}
+                          className="absolute left-0 top-0 h-full w-1.5 cursor-ew-resize bg-white/20"
+                          title="Trim placement start"
+                        />
                         {placement.filename}
+                        <span
+                          onPointerDown={(event) => {
+                            event.stopPropagation();
+                            startPlacementDrag(event, placement, "end");
+                          }}
+                          className="absolute right-0 top-0 h-full w-1.5 cursor-ew-resize bg-white/20"
+                          title="Trim placement end"
+                        />
                       </button>
                     );
                   })}

@@ -166,6 +166,7 @@ class AssetPlacementModel(BaseModel):
     opacity: float = Field(default=1.0, ge=0, le=1)
     enabled: bool = True
     track_id: int = Field(default=0, ge=0)
+    z_index: int = Field(default=0, ge=0)
     created_at: str = ""
     updated_at: str = ""
 
@@ -190,6 +191,7 @@ class AssetPlacementCreateRequest(BaseModel):
     canvas_height: float = Field(default=0.3, gt=0, le=1)
     opacity: float = Field(default=1.0, ge=0, le=1)
     track_id: int = Field(default=0, ge=0)
+    z_index: int = Field(default=0, ge=0)
 
     @model_validator(mode="after")
     def validate_placement(self) -> "AssetPlacementCreateRequest":
@@ -212,6 +214,7 @@ class AssetPlacementUpdateRequest(BaseModel):
     opacity: float | None = Field(default=None, ge=0, le=1)
     enabled: bool | None = None
     track_id: int | None = Field(default=None, ge=0)
+    z_index: int | None = Field(default=None, ge=0)
 
 
 class ClipCreateRequest(BaseModel):

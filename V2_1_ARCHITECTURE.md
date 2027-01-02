@@ -53,3 +53,11 @@ The application retains the existing Electron, React, FastAPI, SQLite, FFmpeg, a
 - Space toggles playback outside text fields and buttons and is suppressed in modal/key-repeat contexts.
 - Text selection preserves browser-native Ctrl/Cmd+C behavior.
 - Split and Cut have distinct toolbar icons.
+
+## D7–D11 status
+
+- Placement bars support pointer move and left/right trim, with track reassignment and one API save at pointer-up.
+- Context menus include object-type actions for split/trim, caption edit, hook edit, placement fit, and z-index changes.
+- Asset placements persist `z_index`; preview and FFmpeg export apply ascending z-index order.
+- Playwright currently verifies timeline opening, no-op clip selection, duplicate, placement drag, and asset-browser metadata.
+- Reload persistence, complete menu/shortcut combinations, and forced-failure browser matrices remain manual-verification items.
