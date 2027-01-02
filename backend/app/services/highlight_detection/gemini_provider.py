@@ -17,6 +17,26 @@ from .base import (
 )
 
 
+def _metadata_supports_images(metadata: object, configured_model: str) -> bool:
+    """Gemini Model metadata has supported_actions, not a modality/capabilities field."""
+    if isinstance(metadata, dict):
+        resource_name = metadata.get("name")
+        actions = metadata.get("supported_actions")
+    else:
+        resource_name = getattr(metadata, "name", None)
+        actions = getattr(metadata, "supported_actions", None)
+
+    model_name = str(resource_name or configured_model).rsplit("/", 1)[-1].lower()
+    is_gemini_model = model_name.startswith("gemini-") and not any(
+        marker in model_name for marker in ("embedding", "aqa")
+    )
+    supported_actions = {str(action).lower() for action in (actions or [])}
+    return (
+        is_gemini_model
+        and "generatecontent" in supported_actions
+    )
+
+
 class GeminiDetector(HighlightDetector):
     name = "gemini"
 
@@ -41,12 +61,7 @@ class GeminiDetector(HighlightDetector):
             raise RuntimeError(
                 f"Could not verify Gemini image support for {self.model}: {exc}"
             ) from exc
-        text = str(metadata).lower()
-        return (
-            "image" in text
-            or "vision" in text
-            or "multimodal" in text
-        )
+        return _metadata_supports_images(metadata, self.model)
 
     def _call_sync(self, system_prompt: str, user_message: str) -> HighlightResponse:
         from google import genai
