@@ -213,7 +213,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
       }
       setOutputWidthDraft(detail.project.output_width);
       setOutputHeightDraft(detail.project.output_height);
-      setAnalysisModeDraft(detail.project.analysis_mode ?? "transcript");
+      setAnalysisModeDraft("transcript");
       setFrameIntervalDraft(detail.project.frame_interval_seconds ?? 2);
       setFrameMaxDraft(detail.project.frame_max_count ?? 24);
       setVideoDuration(detail.project.duration || 0);
@@ -1025,7 +1025,7 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
       );
       const withAnalysis = await api.updateAnalysisSettings(
         projectId,
-        analysisModeDraft,
+        "transcript",
         frameIntervalDraft,
         frameMaxDraft
       );
@@ -1589,8 +1589,8 @@ export function EditorPage({ projectId, onBack, onOpenSettings, onStartReanalyze
                   className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-2 text-xs text-zinc-200"
                 >
                   <option value="transcript">Transcript</option>
-                  <option value="visual">Visual</option>
-                  <option value="combined">Combined</option>
+                  <option value="visual" disabled>Visual (available after E5)</option>
+                  <option value="combined" disabled>Combined (available after E5)</option>
                 </select>
                 <div className="mt-2 grid grid-cols-2 gap-2">
                   <label className="text-[10px] text-zinc-500">
